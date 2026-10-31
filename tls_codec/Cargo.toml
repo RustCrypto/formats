@@ -10,6 +10,8 @@ homepage = "https://github.com/RustCrypto/formats/tree/master/tls_codec"
 repository = "https://github.com/RustCrypto/formats"
 edition = "2024"
 rust-version = "1.85"
+# The hax scenario and the Lean proofs are not part of the published crate.
+exclude = ["/proofs"]
 
 [dependencies]
 zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
