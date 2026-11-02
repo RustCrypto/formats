@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Sums of serialized lengths (`Size` of composed types, including derived impls) now saturate at `usize::MAX` on 64-bit targets too. `Size` counts aliased data once per reference, so such a sum can overflow; it used to panic in debug builds and give a wrong length in release builds. An oversized length is then rejected by the length-field checks.
 - With the `mls` feature, `DeserializeBytes` of variable-length vectors now rejects length prefixes of 2^30 or more (RFC 9420, 2.1.2), as `Deserialize` already did.
+- Serializing a `TlsVecU*` / `TlsByteVecU*` whose content does not fit its length field now returns `Error::InvalidVectorLength` in debug builds too, instead of panicking on a `debug_assert!`.
 
 ## 0.5.0
 
