@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Serializing a `TlsVecU*` / `TlsByteVecU*` whose content does not fit its length field now returns `Error::InvalidVectorLength` in debug builds too, instead of panicking on a `debug_assert!`.
 - Deserializing a `TlsVarInt` (and the variable-length vectors) from a `std::io::Read` now retries a read of the first byte that fails with `ErrorKind::Interrupted`, instead of returning an error.
 - `tls_codec_derive`: an implicit enum discriminant following an explicit `usize::MAX` no longer wraps around to 0 (which could give two variants the same discriminant); it is now a compile error.
+- `tls_codec_derive`: raw identifiers (`r#type`) as enum variant names, or as field names with `TlsDeserializeBytes`, now give a compile error instead of panicking inside the macro.
 
 ## 0.5.0
 
