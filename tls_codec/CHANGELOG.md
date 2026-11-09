@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - BREAKING: The `tls_codec_derive` macros now reject enums whose `#[repr(...)]` is not `u8`, `u16`, `u32` or `u64` with a compile error. Other reprs could already not derive `TlsSerialize`/`TlsDeserialize` (`tls_codec` has no impls for them), but deriving only `TlsSize` used to be accepted.
+- BREAKING: `U24`'s `TryFrom<usize>` implementation now has the new error type `U24OverflowError` instead of `Error`, and no longer returns `Error::LibraryError` for values that don't fit into 24 bits.
+- `U24` implements `Eq` and `Hash`.
 
 ### Fixed
 - Sums of serialized lengths (`Size` of composed types, including derived impls) now saturate at `usize::MAX` on 64-bit targets too. `Size` counts aliased data once per reference, so such a sum can overflow; it used to panic in debug builds and give a wrong length in release builds. An oversized length is then rejected by the length-field checks.

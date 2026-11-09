@@ -2,8 +2,8 @@
 #![cfg_attr(feature = "future_deprecations", allow(deprecated))]
 
 use tls_codec::{
-    Error, Serialize, Size, TlsByteVecU8, TlsVarInt, TlsVecU16, TlsVecU24, U24, VLByteSlice,
-    VLBytes,
+    Error, Serialize, Size, TlsByteVecU8, TlsVarInt, TlsVecU16, TlsVecU24, U24, U24OverflowError,
+    VLByteSlice, VLBytes,
 };
 
 #[test]
@@ -164,4 +164,14 @@ fn write_errors_are_encoding_errors() {
             "case {i}: {result:?}"
         );
     }
+}
+
+#[test]
+fn u24_try_from_out_of_range() {
+    assert_eq!(
+        U24::try_from((1usize << 24) - 1).unwrap(),
+        U24::from_be_bytes([0xff, 0xff, 0xff])
+    );
+    let overflow: U24OverflowError = U24::try_from(1usize << 24).unwrap_err();
+    assert_eq!(U24::try_from(usize::MAX), Err(overflow));
 }
