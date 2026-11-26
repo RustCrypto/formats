@@ -175,3 +175,27 @@ fn u24_try_from_out_of_range() {
     let overflow: U24OverflowError = U24::try_from(1usize << 24).unwrap_err();
     assert_eq!(U24::try_from(usize::MAX), Err(overflow));
 }
+
+/// Reports a serialized length of 1 but writes 2 bytes.
+struct WrongSize;
+
+impl Size for WrongSize {
+    fn tls_serialized_len(&self) -> usize {
+        1
+    }
+}
+
+impl Serialize for WrongSize {
+    fn tls_serialize<W: std::io::Write>(&self, writer: &mut W) -> Result<usize, Error> {
+        writer
+            .write_all(&[1, 2])
+            .map_err(|_| Error::EncodingError(String::new()))?;
+        Ok(2)
+    }
+}
+
+#[test]
+fn written_bytes_mismatch_is_an_encoding_error() {
+    let res = tls_codec::TlsVecU8::new(vec![WrongSize]).tls_serialize_detached();
+    assert!(matches!(res, Err(Error::EncodingError(_))), "{res:?}");
+}

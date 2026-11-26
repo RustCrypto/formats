@@ -220,13 +220,9 @@ macro_rules! impl_serialize_common {
             Ok((tls_serialized_len, byte_length))
         }
 
+        // Not an assertion: a mismatch is returned as `Error::EncodingError`.
         $(#[$std_enabled])?
         fn assert_written_bytes(&$self, tls_serialized_len: usize, written: usize) -> Result<(), Error> {
-            debug_assert_eq!(
-                written, tls_serialized_len,
-                "{} bytes should have been serialized but {} were written",
-                tls_serialized_len, written
-            );
             if written != tls_serialized_len {
                 return Err(Error::EncodingError(format!(
                     "{} bytes should have been serialized but {} were written",
