@@ -296,7 +296,9 @@ pub trait Deserialize: Size {
     /// This function deserializes the `bytes` from the provided a [`std::io::Read`]
     /// and returns the populated struct.
     ///
-    /// In order to get the amount of bytes read, use [`Size::tls_serialized_len`].
+    /// In order to get the amount of bytes read, use [`Size::tls_serialized_len`]
+    /// (with the `mls` feature; without it, non-minimal variable-length
+    /// encodings are accepted, so more bytes may have been read).
     ///
     /// Returns an error if one occurs during deserialization.
     #[cfg(feature = "std")]
@@ -332,7 +334,9 @@ pub trait DeserializeBytes: Size {
     /// This function deserializes the `bytes` from the provided a `&[u8]`
     /// and returns the populated struct, as well as the remaining slice.
     ///
-    /// In order to get the amount of bytes read, use [`Size::tls_serialized_len`].
+    /// In order to get the amount of bytes read, use [`Size::tls_serialized_len`]
+    /// (with the `mls` feature; without it, non-minimal variable-length
+    /// encodings are accepted, so more bytes may have been read).
     ///
     /// Returns an error if one occurs during deserialization.
     fn tls_deserialize_bytes(bytes: &[u8]) -> Result<(Self, &[u8]), Error>
