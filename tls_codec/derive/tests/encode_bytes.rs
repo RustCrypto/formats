@@ -359,3 +359,62 @@ fn that_skip_attribute_on_struct_works() {
         &[123, 13],
     );
 }
+
+/// Stands in for a value whose `Size` is larger than any allocation, as a
+/// sum over aliased data can be (`Size` counts it once per reference).
+struct Huge;
+
+impl Size for Huge {
+    fn tls_serialized_len(&self) -> usize {
+        isize::MAX as usize + 1
+    }
+}
+
+impl SerializeBytes for Huge {
+    fn tls_serialize_bytes(&self) -> Result<Vec<u8>, tls_codec::Error> {
+        Err(tls_codec::Error::InvalidVectorLength)
+    }
+}
+
+#[derive(TlsSerializeBytes, TlsSize)]
+struct WithHuge {
+    a: u8,
+    huge: Huge,
+}
+
+#[test]
+fn oversized_struct_is_an_error_not_a_panic() {
+    assert_eq!(
+        WithHuge { a: 1, huge: Huge }.tls_serialize_bytes(),
+        Err(tls_codec::Error::InvalidVectorLength)
+    );
+}
+
+/// `Size` saturates at `usize::MAX`, as for a sum over aliased data.
+struct Saturated;
+
+impl Size for Saturated {
+    fn tls_serialized_len(&self) -> usize {
+        usize::MAX
+    }
+}
+
+impl SerializeBytes for Saturated {
+    fn tls_serialize_bytes(&self) -> Result<Vec<u8>, tls_codec::Error> {
+        Ok(Vec::new())
+    }
+}
+
+#[derive(TlsSerializeBytes, TlsSize)]
+#[repr(u8)]
+enum EnumWithSaturated {
+    Saturated(Saturated),
+}
+
+#[test]
+fn saturated_enum_size_is_an_error() {
+    assert_eq!(
+        EnumWithSaturated::Saturated(Saturated).tls_serialize_bytes(),
+        Err(tls_codec::Error::InvalidVectorLength)
+    );
+}
