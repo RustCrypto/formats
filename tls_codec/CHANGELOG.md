@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Serializing a `TlsVecU*` / `TlsByteVecU*` whose content does not fit its length field now returns `Error::InvalidVectorLength` in debug builds too, instead of panicking on a `debug_assert!`.
 - Deserializing a `TlsVarInt` (and the variable-length vectors) from a `std::io::Read` now retries a read of the first byte that fails with `ErrorKind::Interrupted`, instead of returning an error.
 - I/O errors while writing the output of `Serialize::tls_serialize` are now reported as `Error::EncodingError` instead of `Error::DecodingError` (or `Error::EndOfStream`).
+- Converting an `std::io::Error` into an `Error` no longer formats the I/O error with `Debug`, only its `ErrorKind`. The `Debug` impl of a custom error payload is foreign code, which could panic during the conversion.
 - `tls_codec_derive`: an implicit enum discriminant following a variant whose discriminant is the largest value of the repr (e.g. `255` for `#[repr(u8)]`) is now a compile error pointing at that variant. Previously the counter could wrap around to 0, giving two variants the same discriminant.
 - `tls_codec_derive`: raw identifiers (`r#type`) as enum variant names, or as field names with `TlsDeserializeBytes`, now give a compile error instead of panicking inside the macro.
 - `tls_codec_derive`: literal and implicit discriminants that do not fit the enum's repr are now reported at the offending variant during macro expansion, instead of as a failed constant evaluation pointing at the derive.

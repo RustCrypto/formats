@@ -502,3 +502,52 @@ fn deserialize_retries_interrupted_reads() {
         Err(Error::EndOfStream)
     );
 }
+
+/// A custom `io::Error` whose payload panics when formatted with `Debug`.
+fn custom_io_error() -> std::io::Error {
+    struct Payload;
+    impl std::fmt::Debug for Payload {
+        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            panic!("Debug of the custom payload")
+        }
+    }
+    impl std::fmt::Display for Payload {
+        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            Ok(())
+        }
+    }
+    impl std::error::Error for Payload {}
+    std::io::Error::other(Payload)
+}
+
+struct FailingReader;
+
+impl std::io::Read for FailingReader {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(custom_io_error())
+    }
+}
+
+struct FailingWriter;
+
+impl std::io::Write for FailingWriter {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(custom_io_error())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn io_errors_do_not_format_custom_payloads() {
+    use tls_codec::Deserialize;
+    assert_eq!(
+        u16::tls_deserialize(&mut FailingReader),
+        Err(Error::DecodingError("io error: Other".to_string()))
+    );
+    assert_eq!(
+        0x1234u16.tls_serialize(&mut FailingWriter),
+        Err(Error::EncodingError("io error: Other".to_string()))
+    );
+}

@@ -116,12 +116,15 @@ impl Display for Error {
 ///
 /// Errors from writing the output of a serialization are not converted with
 /// this impl; this crate reports them as [`Error::EncodingError`].
+///
+/// Only the [`std::io::ErrorKind`] of `e` is formatted: the `Debug` impl of a
+/// custom error payload is foreign code that may panic.
 #[cfg(feature = "std")]
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
         match e.kind() {
             std::io::ErrorKind::UnexpectedEof => Self::EndOfStream,
-            _ => Self::DecodingError(format!("io error: {e:?}")),
+            kind => Self::DecodingError(format!("io error: {kind:?}")),
         }
     }
 }
@@ -131,7 +134,8 @@ impl From<std::io::Error> for Error {
 ///
 /// Use this instead of `writer.write_all(bytes)?`, which would go through the
 /// `From<std::io::Error>` impl meant for reading and report the failure as an
-/// [`Error::DecodingError`] (or as [`Error::EndOfStream`]).
+/// [`Error::DecodingError`] (or as [`Error::EndOfStream`]). As there, only the
+/// [`std::io::ErrorKind`] of the failure is formatted.
 #[cfg(feature = "std")]
 pub(crate) fn write_all<W: std::io::Write + ?Sized>(
     writer: &mut W,
@@ -139,7 +143,7 @@ pub(crate) fn write_all<W: std::io::Write + ?Sized>(
 ) -> Result<(), Error> {
     writer
         .write_all(bytes)
-        .map_err(|e| Error::EncodingError(format!("io error: {e:?}")))
+        .map_err(|e| Error::EncodingError(format!("io error: {:?}", e.kind())))
 }
 
 /// Upper bound on an up-front allocation sized from an untrusted length hint, so
