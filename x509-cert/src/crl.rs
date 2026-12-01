@@ -85,6 +85,11 @@ pub struct RevokedCert<P: Profile = Rfc5280> {
 #[derive(Clone, Debug, Eq, PartialEq, Sequence, ValueOrd)]
 #[allow(missing_docs)]
 pub struct TbsCertList<P: Profile = Rfc5280> {
+    /// The version, which defaults to `Version::V1` when absent per RFC 5280.
+    ///
+    /// Note that `version` is `OPTIONAL` in the ASN.1 definition (absent means
+    /// v1), matching `TbsCertificate::version`.
+    #[asn1(default = "Default::default")]
     pub version: Version,
     pub signature: AlgorithmIdentifier,
     pub issuer: Name,
