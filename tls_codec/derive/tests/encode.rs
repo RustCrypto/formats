@@ -327,3 +327,39 @@ fn that_skip_attribute_on_struct_works() {
         &[123, 13],
     );
 }
+
+/// Stands in for a value whose `Size` saturates, as a sum over aliased data
+/// can (`Size` counts it once per reference). Writes nothing.
+struct Saturated;
+
+impl Size for Saturated {
+    fn tls_serialized_len(&self) -> usize {
+        usize::MAX
+    }
+}
+
+impl Serialize for Saturated {
+    fn tls_serialize<W: std::io::Write>(&self, _: &mut W) -> Result<usize, tls_codec::Error> {
+        Ok(usize::MAX)
+    }
+}
+
+#[derive(TlsSerialize, TlsSize)]
+struct WithSaturated {
+    a: u8,
+    saturated: Saturated,
+}
+
+#[test]
+fn saturated_struct_size_is_an_error() {
+    let mut out = Vec::new();
+    assert_eq!(
+        WithSaturated {
+            a: 1,
+            saturated: Saturated
+        }
+        .tls_serialize(&mut out),
+        Err(tls_codec::Error::InvalidVectorLength)
+    );
+    assert!(out.is_empty());
+}
