@@ -187,6 +187,33 @@ fn encode_base32() {
 }
 
 #[test]
+fn reject_non_canonical_encoding() {
+    // `[0x00]` canonically encodes (unpadded) as "aa". The string "ab" carries
+    // non-zero trailing bits in its final character and must be rejected rather
+    // than silently decoding to the same `[0x00]`.
+    assert_eq!(Base32Unpadded::encode_string(&[0]), "aa");
+    assert_eq!(Base32Unpadded::decode_vec("aa"), Ok(vec![0]));
+    assert_eq!(
+        Base32Unpadded::decode_vec("ab"),
+        Err(Error::InvalidEncoding)
+    );
+    // Same for the padded alphabet.
+    assert_eq!(Base32::decode_vec("aa======"), Ok(vec![0]));
+    assert_eq!(Base32::decode_vec("ab======"), Err(Error::InvalidEncoding));
+    // Non-zero trailing bits in other remainder lengths are rejected too.
+    // "aaaaa" (5 chars) canonically decodes to 3 bytes; "aaaab" sets an unused
+    // low bit of the final character.
+    assert_eq!(
+        Base32Unpadded::decode_vec("aaaab"),
+        Err(Error::InvalidEncoding)
+    );
+    assert_eq!(
+        Base32UpperUnpadded::decode_vec("AB"),
+        Err(Error::InvalidEncoding)
+    );
+}
+
+#[test]
 fn decode_unpadded_truncated() {
     let string = "foobarba";
     for length in 1..=7 {
