@@ -3,9 +3,10 @@
 //! While the TLS RFC 8446 only specifies vectors with fixed length length fields
 //! the QUIC RFC 9000 defines a variable length integer encoding.
 //!
-//! Note that we require, as the MLS specification does, that vectors have to
-//! use the minimum number of bytes necessary for the encoding.
-//! This ensures that encodings are unique.
+//! Serialization always uses the minimum number of bytes necessary for the
+//! length encoding. Deserialization only requires this with the `mls` feature,
+//! as the MLS specification does, which ensures that encodings are unique.
+//! Without it, non-minimal length encodings are accepted, as RFC 9000 allows.
 //!
 //! With the `mls` feature the length of variable length vectors can be limited
 //! to 30-bit values.
@@ -42,6 +43,7 @@ const MAX_MLS_LEN: u64 = (1 << 30) - 1;
 /// Otherwise, this type is no-op.
 struct ContentLength(super::TlsVarInt);
 
+#[cfg_attr(hax, hax_lib::attributes)]
 impl ContentLength {
     #[cfg(all(not(feature = "mls"), feature = "arbitrary"))]
     const MAX: u64 = crate::TlsVarInt::MAX;
@@ -49,6 +51,7 @@ impl ContentLength {
     #[cfg(feature = "mls")]
     const MAX: u64 = MAX_MLS_LEN;
 
+    #[cfg_attr(hax, hax_lib::ensures(|_| true))]
     fn new(value: super::TlsVarInt) -> Result<Self, Error> {
         #[cfg(feature = "mls")]
         if Self::MAX < value.value() {
@@ -57,6 +60,8 @@ impl ContentLength {
         Ok(Self(value))
     }
 
+    #[cfg_attr(all(hax, feature = "mls"), hax_lib::ensures(|res|
+        res.is_ok_and(|cl| cl.0.value() == value as u64) == (value as u64 <= MAX_MLS_LEN)))]
     fn from_usize(value: usize) -> Result<Self, Error> {
         Self::new(super::TlsVarInt::try_new(value.try_into()?)?)
     }
@@ -71,7 +76,7 @@ impl Size for ContentLength {
 impl DeserializeBytes for ContentLength {
     fn tls_deserialize_bytes(bytes: &[u8]) -> Result<(Self, &[u8]), Error> {
         let (value, remainder) = super::TlsVarInt::tls_deserialize_bytes(bytes)?;
-        Ok((Self(value), remainder))
+        Ok((Self::new(value)?, remainder))
     }
 }
 
@@ -102,21 +107,33 @@ impl<T: DeserializeBytes> DeserializeBytes for Vec<T> {
 
         let mut result = Vec::new();
         let mut read = 0usize;
+        let mut failure: Option<Error> = None;
         while read < length {
-            let (element, next_remainder) = T::tls_deserialize_bytes(remainder)?;
-            // Measure how many bytes the element actually consumed from the
-            // input rather than trusting `tls_serialized_len`.
-            let consumed = remainder.len() - next_remainder.len();
-            remainder = next_remainder;
-            result.push(element);
-            // A zero-length element would never advance `read`, causing an
-            // infinite loop that keeps allocating. Reject such input.
-            if consumed == 0 {
-                return Err(Error::DecodingError(
-                    "Vector element consumed 0 bytes; refusing to loop".into(),
-                ));
+            match T::tls_deserialize_bytes(remainder) {
+                Ok((element, next_remainder)) => {
+                    // Measure how many bytes the element actually consumed from the
+                    // input rather than trusting `tls_serialized_len`.
+                    let consumed = remainder.len() - next_remainder.len();
+                    remainder = next_remainder;
+                    result.push(element);
+                    // A zero-length element would never advance `read`, causing an
+                    // infinite loop that keeps allocating. Reject such input.
+                    if consumed == 0 {
+                        failure = Some(Error::DecodingError(
+                            "Vector element consumed 0 bytes; refusing to loop".into(),
+                        ));
+                        break;
+                    }
+                    read += consumed;
+                }
+                Err(e) => {
+                    failure = Some(e);
+                    break;
+                }
             }
-            read += consumed;
+        }
+        if let Some(e) = failure {
+            return Err(e);
         }
         // The declared length is authoritative: the elements must consume
         // exactly `length` bytes, not overshoot it.
@@ -129,7 +146,16 @@ impl<T: DeserializeBytes> DeserializeBytes for Vec<T> {
     }
 }
 
+#[cfg_attr(hax, hax_lib::attributes)]
 impl SerializeBytes for VLBytes {
+    #[cfg_attr(hax, hax_lib::ensures(|res|
+        if ContentLength::from_usize(self.as_slice().len()).is_ok_and(|cl|
+            crate::checked_alloc_len(self.as_slice().len(), cl.0.bytes_len()).is_ok())
+        {
+            res.is_ok_and(|out| out.len() == self.tls_serialized_len())
+        } else {
+            res.is_err()
+        }))]
     #[inline(always)]
     fn tls_serialize_bytes(&self) -> Result<Vec<u8>, Error> {
         let content_length = self.as_slice().len();
@@ -159,15 +185,40 @@ impl SerializeBytes for &VLBytes {
     }
 }
 
+/// Append the serialization of `elements`, one after the other, to `out`.
+// A function of its own, with an index loop that leaves on error through
+// `failure`: aeneas fails on a loop over the elements inlined in
+// `SerializeBytes for &[T]`.
+#[inline(always)]
+fn serialize_elements_bytes<T: SerializeBytes>(
+    elements: &[T],
+    mut out: Vec<u8>,
+) -> Result<Vec<u8>, Error> {
+    let mut failure: Option<Error> = None;
+    let mut i = 0usize;
+    while i < elements.len() {
+        match elements[i].tls_serialize_bytes() {
+            Ok(mut bytes) => out.append(&mut bytes),
+            Err(err) => {
+                failure = Some(err);
+                break;
+            }
+        }
+        i += 1;
+    }
+    if let Some(err) = failure {
+        return Err(err);
+    }
+    Ok(out)
+}
+
 impl<T: SerializeBytes> SerializeBytes for &[T] {
     #[inline(always)]
     fn tls_serialize_bytes(&self) -> Result<Vec<u8>, Error> {
         // We need to pre-compute the length of the content.
         // This requires more computations but the other option would be to buffer
         // the entire content, which can end up requiring a lot of memory.
-        let content_length = self.iter().try_fold(0usize, |acc, e| {
-            crate::checked_len_add(acc, e.tls_serialized_len())
-        })?;
+        let content_length = crate::checked_content_length(self)?;
         let length = ContentLength::from_usize(content_length)?;
         let len_len = length.0.bytes_len();
 
@@ -176,9 +227,7 @@ impl<T: SerializeBytes> SerializeBytes for &[T] {
         length.0.write_bytes(&mut out)?;
 
         // Serialize the elements
-        for e in self.iter() {
-            out.append(&mut e.tls_serialize_bytes()?);
-        }
+        let out = serialize_elements_bytes(self, out)?;
         #[cfg(debug_assertions)]
         if out.len() - len_len != content_length {
             return Err(Error::LibraryError);
@@ -241,19 +290,28 @@ macro_rules! impl_vl_bytes_generic {
             }
         }
 
+        #[cfg_attr(hax, hax_lib::attributes)]
         impl $name {
             /// Get a reference to the vlbytes's vec.
+            #[cfg_attr(hax, hax_lib::ensures(|_| true))]
             pub fn as_slice(&self) -> &[u8] {
                 self.vec().as_ref()
             }
 
             /// Add an element to this.
+            #[cfg_attr(hax, hax_lib::requires(self.as_slice().len() < usize::MAX))]
+            #[cfg_attr(hax, hax_lib::ensures(|_|
+                                future(self).as_slice().len() == self.as_slice().len() + 1))]
             #[inline]
             pub fn push(&mut self, value: u8) {
                 self.vec_mut().push(value);
             }
 
             /// Remove the last element.
+            #[cfg_attr(hax, hax_lib::ensures(|res|
+                                res.is_some() == !self.as_slice().is_empty()
+                                    && future(self).as_slice().len()
+                                        == self.as_slice().len() - usize::from(res.is_some())))]
             #[inline]
             pub fn pop(&mut self) -> Option<u8> {
                 self.vec_mut().pop()
@@ -332,6 +390,7 @@ impl From<VLBytes> for Vec<u8> {
     }
 }
 
+#[cfg_attr(hax, hax_lib::ensures(|_| true))]
 #[inline(always)]
 fn tls_serialize_bytes_len(bytes: &[u8]) -> usize {
     let content_length = bytes.len();
@@ -563,8 +622,10 @@ impl fmt::Debug for VLByteSlice<'_> {
     }
 }
 
+#[cfg_attr(hax, hax_lib::attributes)]
 impl VLByteSlice<'_> {
     /// Get the raw slice.
+    #[cfg_attr(hax, hax_lib::ensures(|_| true))]
     #[inline(always)]
     pub fn as_slice(&self) -> &[u8] {
         self.0
@@ -591,7 +652,16 @@ impl SerializeBytes for ContentLength {
     }
 }
 
+#[cfg_attr(hax, hax_lib::attributes)]
 impl SerializeBytes for VLByteSlice<'_> {
+    #[cfg_attr(hax, hax_lib::ensures(|res|
+        if ContentLength::from_usize(self.0.len()).is_ok_and(|cl|
+            crate::checked_alloc_len(self.0.len(), cl.0.bytes_len()).is_ok())
+        {
+            res.is_ok_and(|out| out.len() == self.tls_serialized_len())
+        } else {
+            res.is_err()
+        }))]
     fn tls_serialize_bytes(&self) -> Result<Vec<u8>, Error> {
         // Get the byte length of the content and make sure it's not too
         // large (requires `mls` feature, so we also do it explicitly below).
@@ -660,17 +730,29 @@ pub mod rw {
             // encodings (e.g. non-minimal varint lengths).
             let mut sub = std::io::Read::take(bytes, length as u64);
             let mut result = Vec::new();
+            let mut failure: Option<Error> = None;
             while sub.limit() > 0 {
                 let before = sub.limit();
-                let element = T::tls_deserialize(&mut sub)?;
-                // A zero-length element would never advance the reader, causing
-                // an infinite loop that keeps allocating. Reject such input.
-                if sub.limit() == before {
-                    return Err(Error::DecodingError(
-                        "Vector element consumed 0 bytes; refusing to loop".into(),
-                    ));
+                match T::tls_deserialize(&mut sub) {
+                    Ok(element) => {
+                        // A zero-length element would never advance the reader, causing
+                        // an infinite loop that keeps allocating. Reject such input.
+                        if sub.limit() == before {
+                            failure = Some(Error::DecodingError(
+                                "Vector element consumed 0 bytes; refusing to loop".into(),
+                            ));
+                            break;
+                        }
+                        result.push(element);
+                    }
+                    Err(e) => {
+                        failure = Some(e);
+                        break;
+                    }
                 }
-                result.push(element);
+            }
+            if let Some(e) = failure {
+                return Err(e);
             }
             Ok(result)
         }
@@ -697,23 +779,13 @@ pub mod rw {
             // We need to pre-compute the length of the content.
             // This requires more computations but the other option would be to buffer
             // the entire content, which can end up requiring a lot of memory.
-            let content_length = self.iter().try_fold(0usize, |acc, e| {
-                crate::checked_len_add(acc, e.tls_serialized_len())
-            })?;
+            let content_length = crate::checked_content_length(self)?;
             let len_len = write_length(writer, content_length)?;
 
-            // Serialize the elements
-            #[cfg(debug_assertions)]
-            let mut written = 0;
-            for e in self.iter() {
-                #[cfg(debug_assertions)]
-                {
-                    written += e.tls_serialize(writer)?;
-                }
-                // We don't care about the length here. We pre-computed it.
-                #[cfg(not(debug_assertions))]
-                e.tls_serialize(writer)?;
-            }
+            // Serialize the elements (the index loop of `tls_vec::serialize_elements`:
+            // aeneas fails on a loop over the elements inlined here).
+            #[cfg_attr(not(debug_assertions), allow(unused_variables))]
+            let written = crate::tls_vec::serialize_elements(self, writer)?;
             #[cfg(debug_assertions)]
             if written != content_length {
                 return Err(Error::LibraryError);
@@ -743,7 +815,7 @@ mod rw_bytes {
             Serialize::tls_serialize(&ContentLength::from_usize(content_length)?, writer)?;
 
         // Now serialize the elements
-        writer.write_all(bytes)?;
+        crate::write_all(writer, bytes)?;
 
         Ok(content_length + len_len)
     }

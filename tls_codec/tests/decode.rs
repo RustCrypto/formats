@@ -313,6 +313,24 @@ fn deserialize_bytes_tls_vl_invalid_length() {
 }
 
 #[test]
+fn deserialize_tls_vl_length_above_mls_limit() {
+    use tls_codec::{Deserialize, DeserializeBytes};
+    // 2^30 as a (minimal) 8-byte varint: one more than the 30-bit length
+    // limit of MLS (RFC 9420, Section 2.1.2). No content follows.
+    let b = [0xc0u8, 0, 0, 0, 0x40, 0, 0, 0];
+    if cfg!(feature = "mls") {
+        assert_eq!(
+            VLBytes::tls_deserialize(&mut &b[..]),
+            Err(Error::InvalidVectorLength)
+        );
+        assert_eq!(
+            VLBytes::tls_deserialize_bytes(&b),
+            Err(Error::InvalidVectorLength)
+        );
+    }
+}
+
+#[test]
 fn deserialize_empty_vl_bytes() {
     use tls_codec::Deserialize;
     let mut b: &[u8] = &[0x00];
@@ -441,4 +459,95 @@ fn byte_vec_round_trips_beyond_prealloc_cap() {
     let read = TlsByteVecU32::tls_deserialize(&mut read_input).unwrap();
     assert_eq!(read.as_slice(), payload.as_slice());
     assert!(read_input.is_empty());
+}
+
+/// A reader whose first `read` call fails with `ErrorKind::Interrupted`,
+/// which `std::io::Read` documents as retryable.
+struct InterruptOnce<'a> {
+    interrupted: bool,
+    inner: &'a [u8],
+}
+
+impl std::io::Read for InterruptOnce<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if !self.interrupted {
+            self.interrupted = true;
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        self.inner.read(buf)
+    }
+}
+
+#[test]
+fn deserialize_retries_interrupted_reads() {
+    use tls_codec::Deserialize;
+    let mut reader = InterruptOnce {
+        interrupted: false,
+        inner: &[0x02, 0x07, 0x08],
+    };
+    let res = VLBytes::tls_deserialize(&mut reader).unwrap();
+    assert_eq!(res.as_slice(), &[7, 8]);
+
+    let mut reader = InterruptOnce {
+        interrupted: false,
+        inner: &[0x02, 0x07, 0x08],
+    };
+    let res = TlsByteVecU8::tls_deserialize(&mut reader).unwrap();
+    assert_eq!(res.as_slice(), &[7, 8]);
+
+    // End of input on the first byte is still reported as `EndOfStream`.
+    let mut empty: &[u8] = &[];
+    assert_eq!(
+        VLBytes::tls_deserialize(&mut empty),
+        Err(Error::EndOfStream)
+    );
+}
+
+/// A custom `io::Error` whose payload panics when formatted with `Debug`.
+fn custom_io_error() -> std::io::Error {
+    struct Payload;
+    impl std::fmt::Debug for Payload {
+        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            panic!("Debug of the custom payload")
+        }
+    }
+    impl std::fmt::Display for Payload {
+        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            Ok(())
+        }
+    }
+    impl std::error::Error for Payload {}
+    std::io::Error::other(Payload)
+}
+
+struct FailingReader;
+
+impl std::io::Read for FailingReader {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(custom_io_error())
+    }
+}
+
+struct FailingWriter;
+
+impl std::io::Write for FailingWriter {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(custom_io_error())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn io_errors_do_not_format_custom_payloads() {
+    use tls_codec::Deserialize;
+    assert_eq!(
+        u16::tls_deserialize(&mut FailingReader),
+        Err(Error::DecodingError("io error: Other".to_string()))
+    );
+    assert_eq!(
+        0x1234u16.tls_serialize(&mut FailingWriter),
+        Err(Error::EncodingError("io error: Other".to_string()))
+    );
 }
