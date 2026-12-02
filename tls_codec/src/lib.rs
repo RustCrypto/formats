@@ -213,6 +213,31 @@ pub(crate) fn checked_len_add(a: usize, b: usize) -> Result<usize, Error> {
     a.checked_add(b).ok_or(Error::InvalidVectorLength)
 }
 
+/// The sum of the elements' serialized lengths, with the overflow check of
+/// [`checked_len_add`]: the first overflow stops the sum.
+// An index loop, not `iter().try_fold(..)`: aeneas translates neither
+// `Iterator::try_fold` nor `?` / `return` inside a loop.
+#[inline(always)]
+pub(crate) fn checked_content_length<T: Size>(elements: &[T]) -> Result<usize, Error> {
+    let mut sum = 0usize;
+    let mut failure: Option<Error> = None;
+    let mut i = 0usize;
+    while i < elements.len() {
+        match checked_len_add(sum, elements[i].tls_serialized_len()) {
+            Ok(s) => sum = s,
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
+        }
+        i += 1;
+    }
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    Ok(sum)
+}
+
 /// Validates `len` as a [`Vec`] capacity.
 ///
 /// [`Vec::with_capacity`] *panics* when the requested capacity exceeds

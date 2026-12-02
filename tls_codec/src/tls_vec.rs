@@ -268,14 +268,11 @@ macro_rules! impl_serialize_common {
             $(#[$std_enabled])?
             fn get_content_lengths(&$self) -> Result<(usize, usize), Error> {
                 // Sum the element lengths with an overflow check
-                // (see `crate::checked_len_add`).
+                // (see `crate::checked_content_length`).
                 // Computing `byte_length` directly (rather than deriving it from
                 // `tls_serialized_len()`) lets us reject a true overflow instead of
                 // trusting a possibly-saturated value from the `Size` impl.
-                let byte_length = $self
-                    .as_slice()
-                    .iter()
-                    .try_fold(0usize, |acc, e| crate::checked_len_add(acc, e.tls_serialized_len()))?;
+                let byte_length = crate::checked_content_length($self.as_slice())?;
                 let tls_serialized_len = crate::checked_len_add(byte_length, $len_len)?;
 
                 let max_len = <$size>::MAX.try_into().unwrap();

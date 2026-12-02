@@ -172,15 +172,40 @@ impl SerializeBytes for &VLBytes {
     }
 }
 
+/// Append the serialization of `elements`, one after the other, to `out`.
+// A function of its own, with an index loop that leaves on error through
+// `failure`: aeneas fails on a loop over the elements inlined in
+// `SerializeBytes for &[T]`.
+#[inline(always)]
+fn serialize_elements_bytes<T: SerializeBytes>(
+    elements: &[T],
+    mut out: Vec<u8>,
+) -> Result<Vec<u8>, Error> {
+    let mut failure: Option<Error> = None;
+    let mut i = 0usize;
+    while i < elements.len() {
+        match elements[i].tls_serialize_bytes() {
+            Ok(mut bytes) => out.append(&mut bytes),
+            Err(err) => {
+                failure = Some(err);
+                break;
+            }
+        }
+        i += 1;
+    }
+    if let Some(err) = failure {
+        return Err(err);
+    }
+    Ok(out)
+}
+
 impl<T: SerializeBytes> SerializeBytes for &[T] {
     #[inline(always)]
     fn tls_serialize_bytes(&self) -> Result<Vec<u8>, Error> {
         // We need to pre-compute the length of the content.
         // This requires more computations but the other option would be to buffer
         // the entire content, which can end up requiring a lot of memory.
-        let content_length = self.iter().try_fold(0usize, |acc, e| {
-            crate::checked_len_add(acc, e.tls_serialized_len())
-        })?;
+        let content_length = crate::checked_content_length(self)?;
         let length = ContentLength::from_usize(content_length)?;
         let len_len = length.0.bytes_len();
 
@@ -189,9 +214,7 @@ impl<T: SerializeBytes> SerializeBytes for &[T] {
         length.0.write_bytes(&mut out)?;
 
         // Serialize the elements
-        for e in self.iter() {
-            out.append(&mut e.tls_serialize_bytes()?);
-        }
+        let out = serialize_elements_bytes(self, out)?;
         #[cfg(debug_assertions)]
         if out.len() - len_len != content_length {
             return Err(Error::LibraryError);
@@ -709,18 +732,6 @@ pub mod rw {
         Serialize::tls_serialize(&ContentLength::from_usize(content_length)?, writer)
     }
 
-    /// The sum of the elements' serialized lengths (with the overflow check of
-    /// [`crate::checked_len_add`]).
-    // A function of its own only for the verification: aeneas cannot translate
-    // `Iterator::try_fold`, so this body is opaque and hand-translated in the Lean
-    // model, while the serializer below stays extracted.
-    #[inline(always)]
-    fn checked_content_length<T: Size>(elements: &[T]) -> Result<usize, Error> {
-        elements.iter().try_fold(0usize, |acc, e| {
-            crate::checked_len_add(acc, e.tls_serialized_len())
-        })
-    }
-
     impl<T: Serialize + std::fmt::Debug> Serialize for Vec<T> {
         #[inline(always)]
         fn tls_serialize<W: std::io::Write>(&self, writer: &mut W) -> Result<usize, Error> {
@@ -734,7 +745,7 @@ pub mod rw {
             // We need to pre-compute the length of the content.
             // This requires more computations but the other option would be to buffer
             // the entire content, which can end up requiring a lot of memory.
-            let content_length = checked_content_length(self)?;
+            let content_length = crate::checked_content_length(self)?;
             let len_len = write_length(writer, content_length)?;
 
             // Serialize the elements (the index loop of `tls_vec::serialize_elements`:
