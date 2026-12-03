@@ -1,6 +1,6 @@
 [package]
 name = "x509-cert"
-version = "0.3.0"
+version = "0.3.1"
 description = """
 Pure Rust implementation of the X.509 Public Key Infrastructure Certificate
 format as described in RFC 5280
@@ -30,14 +30,15 @@ tls_codec = { version = "0.4", default-features = false, features = ["derive"], 
 [dev-dependencies]
 hex-literal = "1"
 rand = "0.10"
-rsa = "0.10.0-rc.20"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 ecdsa = { version = "0.17", features = ["digest", "pem"] }
 p256 = "0.14"
-rstest = "0.26"
+rstest = "0.29"
 sha2 = { version = "0.11", features = ["oid"] }
 tempfile = "3.5"
 tokio = { version = "1.45", features = ["macros", "rt"] }
 x509-cert-test-support = { path = "./test-support" }
+zlint = "0.1"
 
 [features]
 default = ["pem", "std"]

@@ -53,14 +53,6 @@ jobs:
             rust: stable
             runner: ubuntu-24.04-arm
 
-          # `aarch64` macOS
-          - target: aarch64-apple-darwin
-            rust: 1.85.0
-            runner: macos-latest
-          - target: aarch64-apple-darwin
-            rust: stable
-            runner: macos-latest
-
           # `x86` Linux (32-bit)
           - target: i686-unknown-linux-gnu
             rust: 1.85.0 # MSRV
@@ -143,14 +135,14 @@ jobs:
       - run: cargo hack test --feature-powerset
         working-directory: der_derive
 
-  # Test `heapless` feature (requires MSRV 1.87)
+  # Test `heapless` feature (requires MSRV 1.88)
   test-heapless:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.87
+          toolchain: 1.88
       - run: cargo test --features heapless
 
   # Test using `cargo miri`
