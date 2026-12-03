@@ -18,6 +18,7 @@ use sha2::{Sha256, Sha384, Sha512};
 
 /// Supported MAC algorithms.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum MacAlgorithm {
     /// HMAC SHA1 (verification only, legacy/interoperability)
     #[cfg(feature = "legacy")]
@@ -112,6 +113,7 @@ impl MacAlgorithm {
 
 /// Supported encryption algorithms.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum EncryptionAlgorithm {
     /// AES128 CBC
     Aes128Cbc,
@@ -138,6 +140,7 @@ impl EncryptionAlgorithm {
 /// which does not support PBES2 (PBKDF2 + AES-CBC).
 #[cfg(feature = "legacy")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum LegacyPbeAlgorithm {
     /// pbeWithSHAAnd3-KeyTripleDES-CBC (OID 1.2.840.113549.1.12.1.3)
     ShaAnd3KeyTripleDesCbc,
