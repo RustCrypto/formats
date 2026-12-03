@@ -70,6 +70,11 @@ pub struct Pkcs12Contents {
     pub certificate: CertAndAttributes,
     /// Additional certificates and attributes (CA / intermediate chain).
     pub additional_certificates: Vec<CertAndAttributes>,
+    /// `true` if the object carried [`MacData`] and the MAC verified; `false` if `MacData` was
+    /// absent. RFC 7292 permits omitting the MAC, so its absence is not an error. MACs that fail
+    /// to verify result in an error. This field only distinguishes between authenticated and
+    /// unauthenticated.
+    pub mac_verified: bool,
 }
 
 /// Returns `true` if the OID identifies a known PKCS#12 legacy PBE algorithm.
@@ -504,13 +509,15 @@ pub fn parse_pkcs12(der_p12: &[u8], password: &str) -> Result<Pkcs12Contents> {
     let mut recovered_key_and_key_id = None;
     let pfx = Pfx::from_der(der_p12)?;
     let auth_safes_os = OctetString::from_der(&pfx.auth_safe.content.to_der()?)?;
-    if let Some(mac_data) = &pfx.mac_data {
+    let mac_verified = if let Some(mac_data) = &pfx.mac_data {
         check_mac(password, mac_data, auth_safes_os.as_bytes())?;
+        true
     } else {
         warn!(
             "MacData was absent. While this is permitted by the specification, it may indicate a stripping attack."
         );
-    }
+        false
+    };
     let auth_safes = get_auth_safes(&pfx.auth_safe.content)?;
     for auth_safe in auth_safes {
         if ID_ENCRYPTED_DATA == auth_safe.content_type {
@@ -534,6 +541,7 @@ pub fn parse_pkcs12(der_p12: &[u8], password: &str) -> Result<Pkcs12Contents> {
             other_key_attributes: key_attrs.other,
             certificate: cert_contents.cert,
             additional_certificates: cert_contents.additional_certs,
+            mac_verified,
         });
     }
     Err(Error::NotFound)

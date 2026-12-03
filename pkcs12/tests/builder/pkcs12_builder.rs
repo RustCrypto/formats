@@ -51,6 +51,7 @@ fn check_key_and_cert(
     }
 
     let contents = parse_pkcs12(der_p12, password).unwrap();
+    assert_eq!(contents.mac_verified, pfx.mac_data.is_some());
     assert_eq!(contents.certificate.der, cert);
     assert_eq!(*contents.key_der, key);
     if key_id.is_some() {
