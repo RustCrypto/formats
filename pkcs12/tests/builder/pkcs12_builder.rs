@@ -7,6 +7,8 @@ use pkcs8::{
     spki::{AlgorithmIdentifier, AlgorithmIdentifierOwned},
 };
 
+#[cfg(not(feature = "legacy"))]
+use cms::content_info::ContentInfo;
 use cms::encrypted_data::EncryptedData;
 use const_oid::db::rfc5911::{ID_DATA, ID_ENCRYPTED_DATA};
 use der::{
@@ -14,6 +16,8 @@ use der::{
     asn1::{OctetString, SetOfVec},
 };
 use pkcs5::pbes2::Salt;
+#[cfg(not(feature = "legacy"))]
+use pkcs12::pfx::Version;
 use pkcs12::{PKCS_12_PKCS8_KEY_BAG_OID, pfx::Pfx};
 use rand_core::Rng;
 use x509_cert::Certificate;
@@ -21,7 +25,7 @@ use x509_cert::Certificate;
 use pkcs12::builder::{
     EncryptionAlgorithm, MacAlgorithm, MacDataBuilder, Pkcs12Builder, add_friendly_name_attr,
     add_key_id_attr,
-    asn1_utils::{get_auth_safes, get_cert, get_key, get_safe_bags},
+    asn1_utils::{get_auth_safes, get_safe_bags},
     parse_pkcs12,
 };
 
@@ -35,24 +39,11 @@ fn check_key_and_cert(
     key_id: &Option<Vec<u8>>,
 ) {
     let pfx = Pfx::from_der(der_p12).unwrap();
-    let auth_safes = get_auth_safes(&pfx.auth_safe.content).unwrap();
-    for auth_safe in auth_safes {
-        if ID_ENCRYPTED_DATA == auth_safe.content_type {
-            // certificate
-            let recovered_cert = get_cert(&auth_safe.content, password).unwrap();
-            assert_eq!(recovered_cert.cert.der, cert);
-            assert_eq!(&recovered_cert.cert.local_key_id, cert_id);
-        } else if ID_DATA == auth_safe.content_type {
-            // key
-            let recovered_key = get_key(&auth_safe.content, password).unwrap();
-            assert_eq!(*recovered_key.0, key);
-            assert_eq!(&recovered_key.1.local_key_id, key_id);
-        }
-    }
 
     let contents = parse_pkcs12(der_p12, password).unwrap();
     assert_eq!(contents.mac_verified, pfx.mac_data.is_some());
     assert_eq!(contents.certificate.der, cert);
+    assert_eq!(&contents.certificate.local_key_id, cert_id);
     assert_eq!(*contents.key_der, key);
     if key_id.is_some() {
         assert_eq!(&contents.key_id, key_id);
@@ -593,9 +584,29 @@ fn cert_id_only_test() {
     );
 }
 
-/// Verify that parsing a P12 with legacy PBE encryption produces a clear error
-/// when the `legacy` feature is not enabled. Tests the `get_cert` path directly
-/// to bypass the MAC check (the test P12 uses SHA-1 MAC which is also gated).
+/// Reassemble `safes` into a PFX without MacData and return the error `parse_pkcs12` reports for it.
+#[cfg(not(feature = "legacy"))]
+fn parse_error(safes: Vec<ContentInfo>, password: &str) -> String {
+    let content = OctetString::new(safes.to_der().unwrap())
+        .unwrap()
+        .to_der()
+        .unwrap();
+    let pfx = Pfx {
+        version: Version::V3,
+        auth_safe: ContentInfo {
+            content_type: ID_DATA,
+            content: Any::from_der(&content).unwrap(),
+        },
+        mac_data: None,
+    };
+    match parse_pkcs12(&pfx.to_der().unwrap(), password) {
+        Err(e) => e.to_string(),
+        Ok(_) => panic!("parse_pkcs12 accepted a PFX it should have rejected"),
+    }
+}
+
+/// Verify that parsing a P12 whose certificate safe uses legacy PBE encryption produces a clear
+/// error when the `legacy` feature is not enabled.
 #[cfg(not(feature = "legacy"))]
 #[test]
 fn legacy_pbe_cert_rejected_without_feature() {
@@ -615,7 +626,7 @@ fn legacy_pbe_cert_rejected_without_feature() {
 
     let pfx = Pfx::from_der(&der_pfx).unwrap();
     let auth_safes = get_auth_safes(&pfx.auth_safe.content).unwrap();
-    for auth_safe in &auth_safes {
+    for (i, auth_safe) in auth_safes.iter().enumerate() {
         if ID_ENCRYPTED_DATA == auth_safe.content_type {
             let enc_data = EncryptedData::from_der(&auth_safe.content.to_der().unwrap()).unwrap();
 
@@ -636,11 +647,12 @@ fn legacy_pbe_cert_rejected_without_feature() {
             let der_tampered = tampered_enc_data.to_der().unwrap();
             let any_tampered = Any::from_der(&der_tampered).unwrap();
 
-            let err = match get_cert(&any_tampered, "test") {
-                Err(e) => e,
-                Ok(_) => panic!("Expected error for legacy PBE cert without feature"),
+            let mut safes = auth_safes.clone();
+            safes[i] = ContentInfo {
+                content_type: ID_ENCRYPTED_DATA,
+                content: any_tampered,
             };
-            let msg = format!("{err}");
+            let msg = parse_error(safes, "test");
             assert!(
                 msg.contains("legacy") && msg.contains("feature"),
                 "Expected error mentioning legacy feature, got: {msg}"
@@ -651,13 +663,11 @@ fn legacy_pbe_cert_rejected_without_feature() {
     panic!("Did not find ID_ENCRYPTED_DATA in auth_safes");
 }
 
-/// Verify that parsing a P12 with legacy PBE key encryption produces a clear error
-/// when the `legacy` feature is not enabled. Tests the `get_key` path directly.
+/// Verify that parsing a P12 whose key bag uses legacy PBE encryption produces a clear error
+/// when the `legacy` feature is not enabled.
 #[cfg(not(feature = "legacy"))]
 #[test]
 fn legacy_pbe_key_rejected_without_feature() {
-    use pkcs12::builder::asn1_utils::get_key;
-
     // Build a valid PBES2 P12, extract the key auth_safe content, then tamper the
     // key encryption OID to a legacy PBE OID.
     let mut p12_builder = Pkcs12Builder::new();
@@ -674,7 +684,7 @@ fn legacy_pbe_key_rejected_without_feature() {
 
     let pfx = Pfx::from_der(&der_pfx).unwrap();
     let auth_safes = get_auth_safes(&pfx.auth_safe.content).unwrap();
-    for auth_safe in &auth_safes {
+    for (i, auth_safe) in auth_safes.iter().enumerate() {
         if ID_DATA == auth_safe.content_type {
             let safe_bags = get_safe_bags(&auth_safe.content).unwrap();
             for safe_bag in safe_bags {
@@ -705,11 +715,12 @@ fn legacy_pbe_key_rejected_without_feature() {
                         .unwrap();
                     let tampered_any = Any::from_der(&tampered_os).unwrap();
 
-                    let err = match get_key(&tampered_any, "test") {
-                        Err(e) => e,
-                        Ok(_) => panic!("Expected error for legacy PBE key without feature"),
+                    let mut safes = auth_safes.clone();
+                    safes[i] = ContentInfo {
+                        content_type: ID_DATA,
+                        content: tampered_any,
                     };
-                    let msg = format!("{err}");
+                    let msg = parse_error(safes, "test");
                     assert!(
                         msg.contains("legacy") && msg.contains("feature"),
                         "Expected error mentioning legacy feature, got: {msg}"

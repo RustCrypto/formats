@@ -4,6 +4,8 @@
 mod openssl_interop;
 #[path = "builder/pkcs12_builder.rs"]
 mod pkcs12_builder;
+#[path = "builder/safe_layout.rs"]
+mod safe_layout;
 
 #[cfg(feature = "legacy")]
 #[path = "builder/decrypt_3des.rs"]
