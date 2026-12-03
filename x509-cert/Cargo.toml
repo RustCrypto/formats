@@ -33,7 +33,7 @@ rand = "0.10"
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 ecdsa = { version = "0.17", features = ["digest", "pem"] }
 p256 = "0.14"
-rstest = "0.26"
+rstest = "0.29"
 sha2 = { version = "0.11", features = ["oid"] }
 tempfile = "3.5"
 tokio = { version = "1.45", features = ["macros", "rt"] }
