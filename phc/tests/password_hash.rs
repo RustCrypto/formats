@@ -4,7 +4,7 @@
 //! of the string encoding, and ensures password hashes round trip under each
 //! of the conditions.
 
-use phc::{Ident, ParamsString, PasswordHash, Salt};
+use phc::{Error, Ident, ParamsString, PasswordHash, Salt};
 
 const EXAMPLE_ALGORITHM: Ident = Ident::new_unwrap("argon2d");
 const EXAMPLE_SALT: &str = "saltsaltsaltsaltsalt";
@@ -143,4 +143,18 @@ fn all_fields() {
 
     let ph2 = PasswordHash::try_from(s.as_str()).unwrap();
     assert_eq!(ph, ph2);
+}
+
+#[test]
+fn reject_duplicate_params() {
+    for input in [
+        "$argon2d$v=19$m=65536,m=8,t=3,p=1$saltsaltsaltsaltsalt",
+        "$argon2d$v=19$m=65536,t=3,p=1,m=8$saltsaltsaltsaltsalt",
+    ] {
+        assert_eq!(
+            PasswordHash::new(input),
+            Err(Error::ParamNameDuplicated),
+            "expected duplicate param rejection for {input:?}",
+        );
+    }
 }
