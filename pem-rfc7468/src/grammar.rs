@@ -168,7 +168,17 @@ pub(crate) fn split_label(bytes: &[u8]) -> Option<(&str, &[u8])> {
 
 /// Validate that the given bytes are allowed as a PEM type label, i.e. the
 /// label encoded in the `BEGIN` and `END` encapsulation boundaries.
+///
+/// From RFC 7468 Section 2:
+/// > Labels [...] do not contain consecutive spaces or hyphen-minuses,
+/// > nor do they contain spaces or hyphen-minuses at either end.
 pub(crate) fn validate_label(label: &[u8]) -> Result<()> {
+    // Leading or trailing whitespace is disallowed (a leading one is also
+    // rejected by `split_label` when decoding)
+    if label.first().is_some_and(|&c| is_wsp(c)) || label.last().is_some_and(|&c| is_wsp(c)) {
+        return Err(Error::Label);
+    }
+
     // TODO(tarcieri): handle hyphens in labels as well as spaces
     let mut last_was_wsp = false;
 
@@ -229,5 +239,15 @@ mod tests {
     #[test]
     fn validate_private_key_label_reject_double_space() {
         assert_eq!(validate_label(b"PRIVATE  KEY"), Err(Error::Label));
+    }
+
+    /// Reject labels with leading or trailing whitespace
+    #[test]
+    fn validate_label_reject_leading_or_trailing_wsp() {
+        assert_eq!(validate_label(b" PRIVATE KEY"), Err(Error::Label));
+        assert_eq!(validate_label(b"\tPRIVATE KEY"), Err(Error::Label));
+        assert_eq!(validate_label(b"PRIVATE KEY "), Err(Error::Label));
+        assert_eq!(validate_label(b"PRIVATE KEY\t"), Err(Error::Label));
+        assert_eq!(validate_label(b""), Ok(()));
     }
 }
