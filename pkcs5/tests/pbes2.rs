@@ -66,6 +66,22 @@ const PBES2_PBKDF2_SHA256_DESCBC_ALG_ID: &[u8] = &hex!(
     2070408f4aaf206a18de7ad"
 );
 
+/// PBES2 + PBKDF2-SHA1 + AES-128-CBC `AlgorithmIdentifier` with iterationCount 0.
+///
+/// RFC 8018 Appendix A.2 requires `iterationCount INTEGER (1..MAX)`.
+const PBES2_PBKDF2_SHA1_AES128CBC_ALG_ID_ZERO_ITER: &[u8] = &hex!(
+    "304806092a864886f70d01050d303b301a06092a864886f70d01050c300d0408
+     e8765e01e43b6bad020100301d06096086480165030401020410223080a71b
+     cd2b9a256d876c924979d2"
+);
+
+#[test]
+fn decode_pbes2_pbkdf2_iteration_count_zero_is_error() {
+    assert!(
+        pkcs5::EncryptionScheme::try_from(PBES2_PBKDF2_SHA1_AES128CBC_ALG_ID_ZERO_ITER).is_err()
+    );
+}
+
 /// Decoding test for PBES2 + PBKDF2-SHA1 + AES-128-CBC `AlgorithmIdentifier`
 #[test]
 fn decode_pbes2_pbkdf2_sha1_aes128cbc() {
@@ -233,6 +249,11 @@ fn desede3cbc_valid_iv_still_decodes() {
         }
         other => panic!("unexpected encryption scheme: {other:?}"),
     }
+}
+
+#[test]
+fn pbkdf2_iteration_count_zero_is_error() {
+    assert!(pbes2::Pbkdf2Params::hmac_sha256(0, b"salt").is_err());
 }
 
 #[test]
