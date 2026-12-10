@@ -176,6 +176,11 @@ impl EncryptionKey {
 
         match kdf {
             Kdf::Pbkdf2(pbkdf2_params) => {
+                // RFC 8018 Appendix A.2: `iterationCount INTEGER (1..MAX)`
+                if pbkdf2_params.iteration_count == 0 {
+                    return Err(kdf.to_alg_params_invalid());
+                }
+
                 let key = match pbkdf2_params.prf {
                     #[cfg(feature = "sha1-insecure")]
                     Pbkdf2Prf::HmacWithSha1 => EncryptionKey::derive_with_pbkdf2::<sha1::Sha1>(
