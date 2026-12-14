@@ -47,7 +47,8 @@ impl core::fmt::Debug for ContentEncryptionOutput {
 /// [`ContentEncryptionAlgorithm`] implements it with RustCrypto AES-CBC.
 pub trait ContentEncryptor<R: ?Sized>: DynAssociatedOid {
     /// Encrypts `plaintext` with `key`, or with a newly generated key when `key` is `None`.
-    /// `aad` is additional authenticated data, for an authenticated algorithm only.
+    /// `aad` is additional authenticated data, for an authenticated algorithm only. An
+    /// implementation of an unauthenticated algorithm must return an error when `aad` is present.
     fn encrypt_content(
         &self,
         key: Option<&[u8]>,
@@ -64,7 +65,8 @@ pub trait ContentEncryptor<R: ?Sized>: DynAssociatedOid {
 pub trait ContentDecryptor {
     /// Decrypts `ciphertext` with `key` under `algorithm`, the `EncryptedContentInfo`'s
     /// `contentEncryptionAlgorithm` including its parameters. `aad` and `tag` are for an
-    /// authenticated algorithm only.
+    /// authenticated algorithm only. An implementation of an unauthenticated algorithm must return
+    /// an error when either is present.
     fn decrypt_content(
         &self,
         algorithm: &AlgorithmIdentifierOwned,
