@@ -33,3 +33,6 @@ std = []
 # (which is only a dev-dependency here, so it cannot be forwarded to under
 # `cargo hack --no-dev-deps`).
 future_deprecations = []
+
+[lints]
+# TODO(tarcieri): workspace = true

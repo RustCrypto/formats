@@ -53,6 +53,9 @@ sct = ["dep:tls_codec"]
 fingerprint = ["spki/fingerprint"]
 base64 = ["spki/base64"]
 
+[lints]
+# TODO(tarcieri): workspace = true
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

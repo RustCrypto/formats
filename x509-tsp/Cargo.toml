@@ -22,3 +22,6 @@ x509-cert = { version = "0.3", default-features = false }
 
 [dev-dependencies]
 hex-literal = "1"
+
+[lints]
+# TODO(tarcieri): workspace = true

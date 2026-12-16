@@ -25,6 +25,9 @@ base64ct = { version = "1.4" }
 alloc = ["base64ct/alloc"]
 std = ["alloc", "base64ct/std"]
 
+[lints]
+# TODO(tarcieri): workspace = true
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

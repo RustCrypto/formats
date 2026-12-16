@@ -37,6 +37,9 @@ default = ["alloc"]
 alloc = ["base16ct/alloc", "serde/alloc"]
 derive = ["serde/derive"]
 
+[lints]
+# TODO(tarcieri): workspace = true
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

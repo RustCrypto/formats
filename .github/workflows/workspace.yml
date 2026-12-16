@@ -26,9 +26,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.90.0
+          toolchain: 1.100.1
           components: clippy
       - run: cargo clippy --all --all-features --tests
+        env:
+          CARGO_BUILD_WARNINGS: deny
 
   doc:
     runs-on: ubuntu-latest

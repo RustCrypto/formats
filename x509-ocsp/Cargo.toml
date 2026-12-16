@@ -38,6 +38,9 @@ rand = ["rand_core"]
 builder = ["digest", "rand", "signature"]
 std = ["der/std", "x509-cert/std"]
 
+[lints]
+# TODO(tarcieri): workspace = true
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

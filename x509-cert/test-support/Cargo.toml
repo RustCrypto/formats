@@ -12,3 +12,6 @@ readme = "README.md"
 
 [dependencies]
 tempfile = "3"
+
+[lints]
+# TODO(tarcieri): workspace = true

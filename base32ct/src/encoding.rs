@@ -269,9 +269,11 @@ pub const fn encoded_len<T: Encoding>(length: usize) -> usize {
     }
 }
 
-#[cfg(all(test, feature = "alloc"))]
+#[cfg(test)]
 mod tests {
     use crate::{Base32, Base32Unpadded, Encoding};
+
+    const INPUT: [u8; 10] = [b'a'; 10];
 
     struct LenData {
         forty_bit_groups_len: usize,
@@ -301,19 +303,15 @@ mod tests {
 
     #[test]
     fn unpadded_encoded_len() {
-        let mut buf = vec![];
-        assert_eq!(Base32Unpadded::encoded_len(&buf), 0);
-
-        for _ in 0..10 {
-            buf.push(b'a');
+        for len in 0..=INPUT.len() {
             let LenData {
                 forty_bit_groups_len,
                 last_group_len,
                 padding_len: _,
-            } = get_len_data(buf.len());
+            } = get_len_data(len);
 
             assert_eq!(
-                Base32Unpadded::encoded_len(&buf),
+                Base32Unpadded::encoded_len(&INPUT[..len]),
                 forty_bit_groups_len + last_group_len
             );
         }
@@ -321,19 +319,15 @@ mod tests {
 
     #[test]
     fn padded_encoded_len() {
-        let mut buf = vec![];
-        assert_eq!(Base32::encoded_len(&buf), 0);
-
-        for _ in 0..10 {
-            buf.push(b'a');
+        for len in 0..=INPUT.len() {
             let LenData {
                 forty_bit_groups_len,
                 last_group_len,
                 padding_len,
-            } = get_len_data(buf.len());
+            } = get_len_data(len);
 
             assert_eq!(
-                Base32::encoded_len(&buf),
+                Base32::encoded_len(&INPUT[..len]),
                 forty_bit_groups_len + last_group_len + padding_len,
             );
         }

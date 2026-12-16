@@ -20,5 +20,8 @@ zeroize = { version = "1.8", optional = true, default-features = false }
 default = ["std"]
 std = []
 
+[lints]
+# TODO(tarcieri): workspace = true
+
 [package.metadata.docs.rs]
 all-features = true
