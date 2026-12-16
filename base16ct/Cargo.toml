@@ -20,6 +20,9 @@ rust-version = "1.85"
 [features]
 alloc = []
 
+[lints]
+# TODO(tarcieri): workspace = true
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

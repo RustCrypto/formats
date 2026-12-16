@@ -73,6 +73,9 @@ builder = [
 ]
 pem = ["der/pem"]
 
+[lints]
+# TODO(tarcieri): workspace = true
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

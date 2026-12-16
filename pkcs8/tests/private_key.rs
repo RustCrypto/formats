@@ -154,10 +154,10 @@ fn decode_ed25519_pem_v2_with_attributes() {
 fn decode_pem_with_extensions() {
     fn decode(extensions: &[u8]) -> der::Result<PrivateKeyInfoOwned> {
         let mut der = ED25519_DER_V1_EXAMPLE.to_vec();
-        der[1] += u8::try_from(extensions.len()).unwrap();
+        der[1] += u8::try_from(extensions.len())?;
         der.extend_from_slice(extensions);
 
-        let pem = der::pem::encode_string("PRIVATE KEY", LineEnding::LF, &der).unwrap();
+        let pem = der::pem::encode_string("PRIVATE KEY", LineEnding::LF, &der)?;
         PrivateKeyInfoOwned::from_pem(pem)
     }
 

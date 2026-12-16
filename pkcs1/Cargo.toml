@@ -31,5 +31,8 @@ std = ["der/std", "alloc"]
 pem = ["alloc", "der/pem"]
 zeroize = ["der/zeroize"]
 
+[lints]
+# TODO(tarcieri): workspace = true
+
 [package.metadata.docs.rs]
 all-features = true

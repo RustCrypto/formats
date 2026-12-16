@@ -27,6 +27,9 @@ x509-cert = { version = "0.3", default-features = false, features = ["pem"] }
 [features]
 rfc2478 = []
 
+[lints]
+# TODO(tarcieri): workspace = true
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

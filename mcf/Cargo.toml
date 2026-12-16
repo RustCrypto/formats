@@ -24,3 +24,6 @@ hex-literal = "1"
 default = ["alloc", "base64"]
 alloc = ["base64ct?/alloc"]
 base64 = ["dep:base64ct"]
+
+[lints]
+# TODO(tarcieri): workspace = true

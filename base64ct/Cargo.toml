@@ -25,6 +25,9 @@ proptest = { version = "1.6", default-features = false, features = ["std"] }
 alloc = []
 std = ["alloc"]
 
+[lints]
+# TODO(tarcieri): workspace = true
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
