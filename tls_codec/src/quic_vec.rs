@@ -3,9 +3,10 @@
 //! While the TLS RFC 8446 only specifies vectors with fixed length length fields
 //! the QUIC RFC 9000 defines a variable length integer encoding.
 //!
-//! Note that we require, as the MLS specification does, that vectors have to
-//! use the minimum number of bytes necessary for the encoding.
-//! This ensures that encodings are unique.
+//! Serialization always uses the minimum number of bytes necessary for the
+//! length encoding. Deserialization only requires this with the `mls` feature,
+//! as the MLS specification does, which ensures that encodings are unique.
+//! Without it, non-minimal length encodings are accepted, as RFC 9000 allows.
 //!
 //! With the `mls` feature the length of variable length vectors can be limited
 //! to 30-bit values.
@@ -71,7 +72,7 @@ impl Size for ContentLength {
 impl DeserializeBytes for ContentLength {
     fn tls_deserialize_bytes(bytes: &[u8]) -> Result<(Self, &[u8]), Error> {
         let (value, remainder) = super::TlsVarInt::tls_deserialize_bytes(bytes)?;
-        Ok((Self(value), remainder))
+        Ok((Self::new(value)?, remainder))
     }
 }
 
@@ -743,7 +744,7 @@ mod rw_bytes {
             Serialize::tls_serialize(&ContentLength::from_usize(content_length)?, writer)?;
 
         // Now serialize the elements
-        writer.write_all(bytes)?;
+        crate::write_all(writer, bytes)?;
 
         Ok(content_length + len_len)
     }

@@ -112,14 +112,38 @@ impl Display for Error {
     }
 }
 
+/// Converts an error from reading the input of a deserialization.
+///
+/// Errors from writing the output of a serialization are not converted with
+/// this impl; this crate reports them as [`Error::EncodingError`].
+///
+/// Only the [`std::io::ErrorKind`] of `e` is formatted: the `Debug` impl of a
+/// custom error payload is foreign code that may panic.
 #[cfg(feature = "std")]
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
         match e.kind() {
             std::io::ErrorKind::UnexpectedEof => Self::EndOfStream,
-            _ => Self::DecodingError(format!("io error: {e:?}")),
+            kind => Self::DecodingError(format!("io error: {kind:?}")),
         }
     }
+}
+
+/// Writes all of `bytes` to `writer`, reporting a failure as
+/// [`Error::EncodingError`].
+///
+/// Use this instead of `writer.write_all(bytes)?`, which would go through the
+/// `From<std::io::Error>` impl meant for reading and report the failure as an
+/// [`Error::DecodingError`] (or as [`Error::EndOfStream`]). As there, only the
+/// [`std::io::ErrorKind`] of the failure is formatted.
+#[cfg(feature = "std")]
+pub(crate) fn write_all<W: std::io::Write + ?Sized>(
+    writer: &mut W,
+    bytes: &[u8],
+) -> Result<(), Error> {
+    writer
+        .write_all(bytes)
+        .map_err(|e| Error::EncodingError(format!("io error: {:?}", e.kind())))
 }
 
 /// Upper bound on an up-front allocation sized from an untrusted length hint, so
@@ -162,50 +186,29 @@ fn read_bytes_bounded<R: std::io::Read>(reader: &mut R, len: usize) -> Result<Ve
     Ok(result)
 }
 
-/// Adds two serialized-length components, guarding against `usize` overflow
-/// only on platforms where it can actually occur.
+/// Adds two serialized-length components, saturating at `usize::MAX`.
 ///
-/// On 64-bit targets every length is bounded by the amount of addressable
-/// memory (`isize::MAX`), so a sum of serialized lengths can never overflow
-/// `usize`. There this compiles down to a plain addition with no branch,
-/// keeping the serialization hot path free of overflow checks.
+/// A sum of serialized lengths is not bounded by the addressable memory: `Size`
+/// for `&[T]`, `Vec<&[u8]>`, ... counts aliased data once per reference, so a
+/// structure of about 1 GiB can describe more than `usize::MAX` bytes even on
+/// 64-bit targets. Saturating instead of wrapping keeps an oversized length
+/// oversized, so it is subsequently rejected by the length-encoding bounds
+/// checks instead of producing a truncated, mismatched length prefix on the
+/// wire. One definition on every target.
 ///
-/// On narrower targets (32-bit, 16-bit is not officially supported)
-/// the serialized form of a large in-memory structure can carry enough
-/// length-prefix / discriminant overhead to exceed `usize::MAX`.
-/// There we saturate at `usize::MAX` rather than silently wrapping to a small
-/// value, so the oversized length is subsequently rejected by the
-/// length-encoding bounds checks instead of producing a truncated, mismatched
-/// length prefix on the wire.
-///
-/// `tls_codec_derive` emits the equivalent logic inline, so this helper does not
-/// need to be part of the public API.
+/// Not public API: `pub` only because `tls_codec_derive`'s generated `Size`
+/// impls call it, so that the crate's and the derived sums share one
+/// definition.
+#[doc(hidden)]
 #[inline(always)]
-#[cfg(target_pointer_width = "64")]
-pub(crate) const fn len_add(a: usize, b: usize) -> usize {
-    a + b
-}
-
-#[inline(always)]
-#[cfg(not(target_pointer_width = "64"))]
-pub(crate) const fn len_add(a: usize, b: usize) -> usize {
+pub const fn len_add(a: usize, b: usize) -> usize {
     a.saturating_add(b)
 }
 
-/// Like [`len_add`], but for contexts that can surface an error.
-///
-/// On 64-bit targets this is a plain, branch-free addition (see [`len_add`] for
-/// why it can't overflow). On narrower targets an overflow becomes
-/// [`Error::InvalidVectorLength`] so a wrapped, too-small length is never
-/// written to the wire.
+/// Like [`len_add`], but for contexts that can surface an error: an overflow
+/// becomes [`Error::InvalidVectorLength`], so a wrapped, too-small length is
+/// never written to the wire. One definition on every target.
 #[inline(always)]
-#[cfg(target_pointer_width = "64")]
-pub(crate) fn checked_len_add(a: usize, b: usize) -> Result<usize, Error> {
-    Ok(a + b)
-}
-
-#[inline(always)]
-#[cfg(not(target_pointer_width = "64"))]
 pub(crate) fn checked_len_add(a: usize, b: usize) -> Result<usize, Error> {
     a.checked_add(b).ok_or(Error::InvalidVectorLength)
 }
@@ -293,7 +296,9 @@ pub trait Deserialize: Size {
     /// This function deserializes the `bytes` from the provided a [`std::io::Read`]
     /// and returns the populated struct.
     ///
-    /// In order to get the amount of bytes read, use [`Size::tls_serialized_len`].
+    /// In order to get the amount of bytes read, use [`Size::tls_serialized_len`]
+    /// (with the `mls` feature; without it, non-minimal variable-length
+    /// encodings are accepted, so more bytes may have been read).
     ///
     /// Returns an error if one occurs during deserialization.
     #[cfg(feature = "std")]
@@ -329,7 +334,9 @@ pub trait DeserializeBytes: Size {
     /// This function deserializes the `bytes` from the provided a `&[u8]`
     /// and returns the populated struct, as well as the remaining slice.
     ///
-    /// In order to get the amount of bytes read, use [`Size::tls_serialized_len`].
+    /// In order to get the amount of bytes read, use [`Size::tls_serialized_len`]
+    /// (with the `mls` feature; without it, non-minimal variable-length
+    /// encodings are accepted, so more bytes may have been read).
     ///
     /// Returns an error if one occurs during deserialization.
     fn tls_deserialize_bytes(bytes: &[u8]) -> Result<(Self, &[u8]), Error>
@@ -358,17 +365,22 @@ pub trait DeserializeBytes: Size {
 /// A 3 byte wide unsigned integer type as defined in [RFC 5246].
 ///
 /// [RFC 5246]: https://www.rfc-editor.org/info/rfc5246#section-4.4
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct U24([u8; 3]);
 
 impl U24 {
+    /// The maximum value that [`U24`] can have.
     pub const MAX: Self = Self([255u8; 3]);
+
+    /// The minimum value that [`U24`] can have.
     pub const MIN: Self = Self([0u8; 3]);
 
+    /// Decodes big endian bytes into a [`U24`].
     pub fn from_be_bytes(bytes: [u8; 3]) -> Self {
         U24(bytes)
     }
 
+    /// Encodes a [`U24`] as big endian bytes.
     pub fn to_be_bytes(self) -> [u8; 3] {
         self.0
     }
@@ -383,17 +395,26 @@ impl From<U24> for usize {
     }
 }
 
+/// The error returned when a value doesn't fit into a [`U24`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct U24OverflowError;
+
+impl Display for U24OverflowError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("out of range conversion to U24 attempted")
+    }
+}
+
+impl core::error::Error for U24OverflowError {}
+
+/// Returns [`U24OverflowError`] if the value doesn't fit into 24 bits.
 impl TryFrom<usize> for U24 {
-    type Error = Error;
+    type Error = U24OverflowError;
 
     fn try_from(value: usize) -> Result<Self, Self::Error> {
-        const LEN: usize = core::mem::size_of::<usize>();
-        // In practice, our usages of this conversion should never be invalid, as the values
-        // have to come from `TryFrom<U24> for usize`.
         if value > (1 << 24) - 1 {
-            Err(Error::LibraryError)
-        } else {
-            Ok(U24(value.to_be_bytes()[LEN - 3..].try_into()?))
+            return Err(U24OverflowError);
         }
+        Ok(U24([(value >> 16) as u8, (value >> 8) as u8, value as u8]))
     }
 }
