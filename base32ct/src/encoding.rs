@@ -32,10 +32,11 @@ pub trait Encoding: Alphabet {
 
 impl<T: Alphabet> Encoding for T {
     fn decode(src: impl AsRef<[u8]>, dst: &mut [u8]) -> Result<&[u8]> {
+        let encoded = src.as_ref();
         let src = if Self::PADDED {
-            remove_padding(src.as_ref())?
+            remove_padding(encoded)?
         } else {
-            src.as_ref()
+            encoded
         };
 
         if src.is_empty() {
@@ -124,6 +125,7 @@ impl<T: Alphabet> Encoding for T {
         err |= ((c[0] | c[1] | c[2] | c[3] | c[4] | c[5] | c[6]) >> 8) as u8;
 
         if err == 0 {
+            validate_last_block::<Self>(encoded, dst)?;
             Ok(dst)
         } else {
             Err(Error::InvalidEncoding)
@@ -239,6 +241,51 @@ impl<T: Alphabet> Encoding for T {
 #[inline(always)]
 fn decoded_len(input_len: usize) -> usize {
     (input_len * 5) / 8
+}
+
+/// Validate that the last block of a Base32 message round-trips, i.e. that the
+/// unused bits in the final character are zero.
+///
+/// Without this check the decoder accepts non-canonical encodings: for example
+/// an unpadded `[0x00]` canonically encodes as `"aa"`, but `"ab"` (whose final
+/// character carries non-zero trailing bits) would otherwise decode to the same
+/// `[0x00]`. This mirrors the equivalent check performed by `base64ct`.
+fn validate_last_block<T: Alphabet>(encoded: &[u8], decoded: &[u8]) -> Result<()> {
+    if encoded.is_empty() && decoded.is_empty() {
+        return Ok(());
+    }
+
+    #[allow(clippy::arithmetic_side_effects)]
+    fn last_block_start(bytes: &[u8], block_size: usize) -> usize {
+        (bytes.len().saturating_sub(1) / block_size) * block_size
+    }
+
+    let enc_block = encoded
+        .get(last_block_start(encoded, 8)..)
+        .ok_or(Error::InvalidEncoding)?;
+
+    let dec_block = decoded
+        .get(last_block_start(decoded, 5)..)
+        .ok_or(Error::InvalidEncoding)?;
+
+    // Round-trip encode the decoded block and compare it against the original
+    // encoded block. A non-canonical encoding will not re-encode identically.
+    let mut buf = [0u8; 8];
+    let block = T::encode(dec_block, &mut buf)?;
+
+    // Non-short-circuiting comparison
+    if block.len() == enc_block.len()
+        && block
+            .as_bytes()
+            .iter()
+            .zip(enc_block.iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+    {
+        Ok(())
+    } else {
+        Err(Error::InvalidEncoding)
+    }
 }
 
 /// Remove padding from the provided input.
