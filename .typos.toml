@@ -20,3 +20,18 @@ consts = "consts"
 "cann" = "cann"
 # encrypt-decrypt-encrypt 
 "EDE" = "EDE"
+# the hax verification toolchain (tls_codec proofs)
+hax = "hax"
+
+# Lean proofs: hypotheses are named `h` + a short tag (`henc`, `hge`, `hpe`, ...).
+[type.lean]
+extend-glob = ["*.lean"]
+extend-ignore-identifiers-re = ["^h[A-Za-z0-9_]*$"]
+
+[type.lean.extend-words]
+# short for "serialize" (e.g. `serB`, `PrefixSer`)
+ser = "ser"
+# Lean's `thmInfo`
+thm = "thm"
+alls = "alls"
+byt = "byt"
