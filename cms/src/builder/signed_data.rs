@@ -14,7 +14,11 @@ use crate::{
 use alloc::{borrow::ToOwned, boxed::Box, vec, vec::Vec};
 use const_oid::ObjectIdentifier;
 use core::{cmp::Ordering, future::ready};
-use der::{Any, AnyRef, Encode, ErrorKind, asn1::BitString, oid::db::DB};
+use der::{
+    Any, AnyRef, Encode, ErrorKind,
+    asn1::{BitString, OctetString},
+    oid::db::DB,
+};
 use digest::Digest;
 use signature::{
     AsyncRandomizedSigner, AsyncSigner, Keypair, RandomizedSigner, Signer, digest::DynDigest,
@@ -152,11 +156,31 @@ impl<P: Profile> Builder for SignerInfoBuilder<'_, P> {
             .expect("Signed attributes must be present.");
 
         if let Some(message_digest) = message_digest {
-            // Add digest attribute to (to be) signed attributes
-            signed_attributes.push(
-                create_message_digest_attribute(&message_digest)
-                    .map_err(|_| der::Error::from(ErrorKind::Failed))?,
-            );
+            // RFC 5652 § 11.2: SignedAttributes MUST include only one instance of the
+            // message-digest attribute.
+            let mut signed_attributes_message_digest = signed_attributes
+                .iter()
+                .filter(|attr| attr.oid == const_oid::db::rfc5911::ID_MESSAGE_DIGEST);
+            if let Some(attribute) = signed_attributes_message_digest.next() {
+                if signed_attributes_message_digest.next().is_some() || attribute.values.len() != 1
+                {
+                    return Err(der::Error::from(ErrorKind::Failed).into());
+                }
+                let Some(value) = attribute.values.get(0) else {
+                    return Err(der::Error::from(ErrorKind::Failed).into());
+                };
+
+                // Check against the digest of the content
+                if value.decode_as::<OctetString>()?.as_bytes() != message_digest {
+                    return Err(der::Error::from(ErrorKind::Failed).into());
+                }
+            } else {
+                // Add digest attribute to (to be) signed attributes
+                signed_attributes.push(
+                    create_message_digest_attribute(&message_digest)
+                        .map_err(|_| der::Error::from(ErrorKind::Failed))?,
+                );
+            }
 
             // The content-type attribute type specifies the content type of the
             // ContentInfo within signed-data or authenticated-data.  The content-
