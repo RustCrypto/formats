@@ -173,12 +173,20 @@ impl FromStr for ParamsString {
         }
 
         // Validate the string is well-formed
-        for mut param in s.split(PARAMS_DELIMITER).map(|p| p.split(PAIR_DELIMITER)) {
+        for (idx, part) in s.split(PARAMS_DELIMITER).enumerate() {
+            let mut param = part.split(PAIR_DELIMITER);
+
             // Validate name
-            param
-                .next()
-                .ok_or(Error::ParamNameInvalid)
-                .and_then(Ident::from_str)?;
+            let name = param.next().ok_or(Error::ParamNameInvalid)?;
+            Ident::from_str(name)?;
+
+            // Reject duplicate parameter names (bounded by MAX_LENGTH = 127, zero extra stack/heap)
+            if s.split(PARAMS_DELIMITER)
+                .take(idx)
+                .any(|prev| prev.split(PAIR_DELIMITER).next() == Some(name))
+            {
+                return Err(Error::ParamNameDuplicated);
+            }
 
             // Validate value
             param
@@ -370,6 +378,44 @@ mod tests {
         assert_eq!(params.get_decimal("a").unwrap(), 1);
         assert_eq!(params.get_decimal("b").unwrap(), 2);
         assert_eq!(params.get_decimal("c").unwrap(), 3);
+    }
+
+    #[test]
+    fn parse_distinct_prefix_names() {
+        let params = ParamsString::from_str("a=1,aa=2,aaa=3").unwrap();
+        assert_eq!(params.iter().count(), 3);
+        assert_eq!(params.get_decimal("a").unwrap(), 1);
+        assert_eq!(params.get_decimal("aa").unwrap(), 2);
+        assert_eq!(params.get_decimal("aaa").unwrap(), 3);
+    }
+
+    #[test]
+    fn parse_reject_duplicate_names() {
+        for input in [
+            "a=1,a=2",
+            "a=1,a=1",
+            "a=1,b=2,a=3",
+            "a=,a=",
+            "a=1,a",
+            "a=1,a=!",
+            "a=1,a=2=3",
+        ] {
+            assert_eq!(
+                ParamsString::from_str(input),
+                Err(Error::ParamNameDuplicated),
+                "expected duplicate param rejection for {input:?}",
+            );
+        }
+
+        // Earlier syntax errors take precedence over later duplicates
+        assert_eq!(
+            ParamsString::from_str("a=!,a=2"),
+            Err(Error::ParamValueInvalid)
+        );
+        assert_eq!(
+            ParamsString::from_str("a=1,!=2"),
+            Err(Error::ParamNameInvalid)
+        );
     }
 
     //
