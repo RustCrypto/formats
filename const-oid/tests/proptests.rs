@@ -1,6 +1,6 @@
 //! `proptest`-powered property-based tests.
 
-use const_oid::{Error, ObjectIdentifier};
+use const_oid::{Error, ObjectIdentifier, ObjectIdentifierRef};
 use proptest::prelude::*;
 use regex::Regex;
 
@@ -29,6 +29,38 @@ prop_compose! {
 }
 
 proptest! {
+    // Start with bytes as well as arcs. Generating only canonical encodings
+    // cannot catch acceptance of redundant digits or truncated values.
+    #[test]
+    fn accepted_bytes_are_canonical(
+        bytes in prop::collection::vec(any::<u8>(), 0..=ObjectIdentifier::MAX_SIZE)
+    ) {
+        let borrowed = ObjectIdentifierRef::from_bytes(&bytes);
+        let owned = ObjectIdentifier::from_bytes(&bytes);
+        prop_assert_eq!(
+            owned.as_ref().map(ObjectIdentifier::as_oid_ref),
+            borrowed.as_ref().copied()
+        );
+
+        if let Ok(oid) = borrowed {
+            let encoded = ObjectIdentifier::from_arcs(oid.arcs()).unwrap();
+            prop_assert_eq!(encoded.as_bytes(), bytes.as_slice());
+        }
+    }
+
+    // Generate full-width second arcs directly, since arbitrary strings
+    // of digits and dots rarely give a valid OID under root 2.
+    #[test]
+    fn root_two_round_trip(second: u32, third: u32) {
+        let arcs = [2, second, third];
+        let oid = ObjectIdentifier::from_arcs(arcs).unwrap();
+        let decoded = ObjectIdentifier::from_bytes(oid.as_bytes()).unwrap();
+        prop_assert!(decoded.arcs().eq(arcs));
+        let dotted = format!("2.{second}.{third}");
+        prop_assert_eq!(ObjectIdentifier::new(&dotted), Ok(oid));
+        prop_assert_eq!(decoded.to_string(), dotted);
+    }
+
     #[test]
     fn round_trip(s in oid_like_string()) {
         match ObjectIdentifier::new(&s) {

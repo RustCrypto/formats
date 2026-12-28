@@ -9,7 +9,7 @@ pub type Result<T> = core::result::Result<T, Error>;
 /// OID errors.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 pub enum Error {
-    /// Arc exceeds allowed range (i.e. for first or second OID)
+    /// First or second arc is outside its allowed range.
     ArcInvalid {
         /// Arc value that is erroneous.
         arc: Arc,
@@ -31,10 +31,10 @@ pub enum Error {
         actual: u8,
     },
 
-    /// Input data is empty.
+    /// Input is empty, or has fewer than two arcs.
     Empty,
 
-    /// OID length is invalid (too short or too long).
+    /// OID contents exceed the capacity of the target type.
     Length,
 
     /// Arithmetic overflow (or underflow) errors.

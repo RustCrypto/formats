@@ -3,7 +3,7 @@
 // TODO(tarcieri): test full set of OID encoding constraints specified here:
 // <https://misc.daniel-marschall.de/asn.1/oid_facts.html>
 
-use const_oid::{Error, ObjectIdentifier};
+use const_oid::{Error, ObjectIdentifier, ObjectIdentifierRef};
 use hex_literal::hex;
 use std::string::ToString;
 
@@ -73,6 +73,140 @@ fn from_bytes_oid_2() {
     assert_eq!(oid.arc(0).unwrap(), 2);
     assert_eq!(oid.arc(1).unwrap(), 16);
     assert_eq!(oid.arc(2).unwrap(), 840);
+}
+
+/// X.690, Section 8.19 gives 2.999.3 as an example. For its parent the
+/// decoder exhausts the input before the iterator yields the second arc.
+#[test]
+fn multi_byte_root() {
+    const OID: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.999.3");
+    assert_eq!(OID.as_bytes(), &hex!("883703"));
+    assert_eq!(OID.to_string(), "2.999.3");
+
+    let parent = OID.parent().unwrap();
+    assert_eq!(parent.as_bytes(), &hex!("8837"));
+    assert!(parent.arcs().eq([2, 999]));
+    assert_eq!(parent.push_arc(3).unwrap(), OID);
+    assert_eq!(parent.parent(), None);
+}
+
+#[test]
+fn root_arc_boundaries() {
+    // The first arc changes at 40 and 80. Under root 2 the second arc
+    // can exceed 39, and 80 + 48 is the first value needing two octets.
+    for (arcs, bytes) in [
+        ([0, 39, 3], &hex!("2703")[..]),
+        ([1, 0, 3], &hex!("2803")),
+        ([1, 39, 3], &hex!("4F03")),
+        ([2, 0, 3], &hex!("5003")),
+        ([2, 39, 3], &hex!("7703")),
+        ([2, 40, 3], &hex!("7803")),
+        ([2, 47, 3], &hex!("7F03")),
+        ([2, 48, 3], &hex!("810003")),
+        // The 2^32 subidentifier from #2412 fits here after subtracting 80.
+        ([2, 4_294_967_216, 3], &hex!("908080800003")),
+        ([2, u32::MAX, 3], &hex!("908080804F03")),
+    ] {
+        let oid = ObjectIdentifier::from_arcs(arcs).unwrap();
+        assert_eq!(oid.as_bytes(), bytes);
+        assert_eq!(ObjectIdentifier::from_bytes(bytes).unwrap(), oid);
+        let borrowed = ObjectIdentifierRef::from_bytes(bytes).unwrap();
+        assert!(borrowed.arcs().eq(arcs));
+    }
+
+    for first in [0, 1] {
+        assert_eq!(
+            ObjectIdentifier::from_arcs([first, 40, 3]),
+            Err(Error::ArcInvalid { arc: 40 })
+        );
+    }
+
+    // Subtract the root offset before checking whether the second arc fits.
+    assert_eq!(
+        ObjectIdentifier::from_bytes(&hex!("908080805003")),
+        Err(Error::ArcTooBig)
+    );
+
+    // A sixth base-128 digit exceeds both the packed and ordinary limits.
+    for bytes in [&hex!("818080808000")[..], &hex!("2A818080808000")] {
+        assert_eq!(ObjectIdentifier::from_bytes(bytes), Err(Error::ArcTooBig));
+    }
+
+    // A value of 2^64 must fail during accumulation, before the root split.
+    assert_eq!(
+        ObjectIdentifier::from_bytes(&hex!("82808080808080808000")),
+        Err(Error::ArcTooBig)
+    );
+}
+
+/// Check each seven-bit boundary against fixed bytes in both positions.
+/// Values above 79 can encode either a root pair or an ordinary arc.
+#[test]
+fn subidentifier_widths() {
+    for (value, bytes) in [
+        (127, &hex!("7F")[..]),
+        (128, &hex!("8100")),
+        (16_383, &hex!("FF7F")),
+        (16_384, &hex!("818000")),
+        (2_097_151, &hex!("FFFF7F")),
+        (2_097_152, &hex!("81808000")),
+        (19_200_300, &hex!("8993F22C")), // #180
+        (268_435_455, &hex!("FFFFFF7F")),
+        (268_435_456, &hex!("8180808000")),
+        (270_000_000, &hex!("8180DFBF00")),   // #1752
+        (1_111_111_111, &hex!("8491E8EB47")), // #1585
+        (0x44332211, &hex!("84A1CCC411")),
+    ] {
+        let arcs = [2, value - 80, value];
+        let expected = [bytes, bytes].concat();
+        let oid = ObjectIdentifier::from_bytes(&expected).unwrap();
+        assert!(oid.arcs().eq(arcs));
+        assert_eq!(
+            ObjectIdentifier::from_arcs(arcs).unwrap().as_bytes(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn owned_length_limits() {
+    // A two-octet root fits exactly, but leaves no space for a child.
+    let root = ObjectIdentifier::<2>::from_bytes_sized(&hex!("8837")).unwrap();
+    assert_eq!(root.push_arc(0), Err(Error::Length));
+    assert_eq!(
+        ObjectIdentifier::<1>::from_bytes_sized(&hex!("8837")),
+        Err(Error::Length)
+    );
+
+    // A larger array cannot extend the one-byte length field. The borrowed
+    // representation has no such limit.
+    type Large = ObjectIdentifier<256>;
+    let full = Large::from_bytes_sized(&[0; 255]).unwrap();
+    assert_eq!(full.as_bytes().len(), 255);
+    assert_eq!(full.push_arc(0), Err(Error::Length));
+    let borrowed = ObjectIdentifierRef::from_bytes(&[0; 256]).unwrap();
+    assert_eq!(borrowed.arcs().count(), 257);
+    assert_eq!(Large::try_from(borrowed), Err(Error::Length));
+}
+
+#[test]
+fn reject_nonminimal_or_truncated_subidentifiers() {
+    for bytes in [
+        &hex!("802A03")[..],
+        &hex!("2A8003"),
+        &hex!("2A8000"),
+        &hex!("80883703"),
+        &hex!("2A808648"),
+        &hex!("88"),
+        &hex!("883781"),
+    ] {
+        assert_eq!(ObjectIdentifierRef::from_bytes(bytes), Err(Error::Base128));
+        assert_eq!(ObjectIdentifier::from_bytes(bytes), Err(Error::Base128));
+    }
+
+    // An interior 0x80 contributes a zero digit in either position.
+    let oid = ObjectIdentifier::from_bytes(&hex!("818000818000")).unwrap();
+    assert!(oid.arcs().eq([2, 16304, 16384]));
 }
 
 /// 1.2.16384
