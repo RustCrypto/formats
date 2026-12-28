@@ -24,9 +24,11 @@ mod checked;
 
 mod arcs;
 mod buffer;
+mod decoder;
 mod encoder;
 mod error;
 mod parser;
+mod subidentifier;
 mod traits;
 
 #[cfg(feature = "db")]
@@ -39,7 +41,7 @@ pub use crate::{
     traits::{AssociatedOid, DynAssociatedOid},
 };
 
-use crate::encoder::Encoder;
+use crate::{decoder::Decoder, encoder::Encoder};
 use core::{borrow::Borrow, fmt, ops::Deref, str::FromStr};
 
 /// Default maximum size.
@@ -57,11 +59,13 @@ const DEFAULT_MAX_SIZE: usize = 39;
 /// In order for an OID to be considered valid by this library, it must meet
 /// the following criteria:
 ///
-/// - The OID MUST have at least 3 arcs
+/// - The OID MUST have at least 2 arcs
 /// - The first arc MUST be within the range 0-2
-/// - The second arc MUST be within the range 0-39
-/// - The BER/DER encoding of the OID MUST be shorter than
-///   [`ObjectIdentifier::MAX_SIZE`]
+/// - The second arc MUST be within the range 0-39 if the first arc is 0 or 1
+/// - All arcs MUST fit in an [`Arc`]
+/// - Each subidentifier MUST use the fewest possible base-128 digits
+/// - The BER/DER contents MUST fit in both `MAX_SIZE` bytes and the
+///   one-byte length field (at most 255 bytes)
 #[derive(Clone, Copy, Eq, Hash, PartialEq, PartialOrd, Ord)]
 pub struct ObjectIdentifier<const MAX_SIZE: usize = DEFAULT_MAX_SIZE> {
     /// Buffer containing BER/DER-serialized bytes (sans ASN.1 tag/length)
@@ -106,7 +110,7 @@ impl ObjectIdentifier {
         }
     }
 
-    /// Parse an OID from a slice of [`Arc`] values (i.e. integers).
+    /// Parse an OID from a sequence of [`Arc`] values (i.e. integers).
     pub fn from_arcs(arcs: impl IntoIterator<Item = Arc>) -> Result<Self> {
         let mut encoder = Encoder::new();
 
@@ -117,16 +121,16 @@ impl ObjectIdentifier {
         encoder.finish()
     }
 
-    /// Parse an OID from from its BER/DER encoding.
+    /// Parse an OID from its BER/DER encoding.
     pub fn from_bytes(ber_bytes: &[u8]) -> Result<Self> {
         Self::from_bytes_sized(ber_bytes)
     }
 }
 
 impl<const MAX_SIZE: usize> ObjectIdentifier<MAX_SIZE> {
-    /// Parse an OID from from its BER/DER encoding.
+    /// Parse an OID from its BER/DER encoding.
     ///
-    /// Returns `Err(Error::Length)` if bytes do not fit in `MAX_SIZE`.
+    /// Returns `Err(Error::Length)` if the contents exceed `MAX_SIZE` or 255 bytes.
     pub fn from_bytes_sized(ber_bytes: &[u8]) -> Result<Self> {
         ObjectIdentifierRef::from_bytes(ber_bytes)?.try_into()
     }
@@ -235,21 +239,9 @@ impl<const MAX_SIZE: usize> TryFrom<&ObjectIdentifierRef> for ObjectIdentifier<M
     type Error = Error;
 
     fn try_from(oid_ref: &ObjectIdentifierRef) -> Result<Self> {
-        let len = oid_ref.as_bytes().len();
-
-        if len > MAX_SIZE {
-            return Err(Error::Length);
-        }
-
-        let mut bytes = [0u8; MAX_SIZE];
-        bytes[..len].copy_from_slice(oid_ref.as_bytes());
-
-        let ber = Buffer {
-            bytes,
-            length: len as u8,
-        };
-
-        Ok(Self { ber })
+        Ok(Self {
+            ber: Buffer::from_oid(oid_ref)?,
+        })
     }
 }
 
@@ -265,13 +257,15 @@ impl<const MAX_SIZE: usize> fmt::Display for ObjectIdentifier<MAX_SIZE> {
     }
 }
 
-// Implement by hand because the derive would create invalid values.
-// Use the constructor to create a valid oid with at least 3 arcs.
+// Implemented by hand because a derive would create invalid values.
+// Generates at least 3 arcs: valid 2-arc OIDs are never produced.
 #[cfg(feature = "arbitrary")]
 impl<'a> arbitrary::Arbitrary<'a> for ObjectIdentifier {
     fn arbitrary(u: &mut arbitrary::Unstructured<'a>) -> arbitrary::Result<Self> {
-        let first = u.int_in_range(0..=arcs::ARC_MAX_FIRST)?;
-        let second = u.int_in_range(0..=arcs::ARC_MAX_SECOND)?;
+        use crate::subidentifier::RootArcs;
+
+        let first = u.int_in_range(0..=RootArcs::MAX_FIRST)?;
+        let second = u.int_in_range(0..=RootArcs::max_second(first))?;
         let third = u.arbitrary()?;
 
         let mut oid = Self::from_arcs([first, second, third])
@@ -304,9 +298,8 @@ impl ObjectIdentifierRef {
     /// BER/DER encoding.
     // TODO(tarcieri): `const fn` support
     pub fn from_bytes(ber: &[u8]) -> Result<&Self> {
-        // Ensure arcs are well-formed
-        let mut arcs = Arcs::new(ber);
-        while arcs.try_next()?.is_some() {}
+        // Validate every arc before exposing an infallible iterator.
+        Decoder::new(ber).validate()?;
         Ok(Self::from_bytes_unchecked(ber))
     }
 
@@ -339,7 +332,7 @@ impl ObjectIdentifierRef {
     ///
     /// Returns [`Arcs`], an iterator over [`Arc`] values.
     pub fn arcs(&self) -> Arcs<'_> {
-        Arcs::new(self.ber.as_ref())
+        Arcs::new(self)
     }
 
     /// Get the length of this [`ObjectIdentifier`] in arcs.

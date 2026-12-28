@@ -5,7 +5,6 @@ use crate::{Arc, Error, ObjectIdentifier, Result, encoder::Encoder};
 /// Const-friendly OID string parser.
 ///
 /// Parses an OID from the dotted string representation.
-#[derive(Debug)]
 pub(crate) struct Parser {
     /// Current arc in progress
     current_arc: Option<Arc>,
