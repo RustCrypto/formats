@@ -2,7 +2,7 @@
 
 use crate::{
     Arc, Buffer, Error, ObjectIdentifier, Result,
-    arcs::{ARC_MAX_FIRST, ARC_MAX_SECOND},
+    arcs::{ARC_MAX_FIRST, ARC_MAX_SECOND, ROOT_ARC_STRIDE},
 };
 
 /// BER/DER encoder.
@@ -62,19 +62,16 @@ impl<const MAX_SIZE: usize> Encoder<MAX_SIZE> {
                 Ok(self)
             }
             State::FirstArc(first_arc) => {
-                if arc > ARC_MAX_SECOND {
+                if first_arc < ARC_MAX_FIRST && arc > ARC_MAX_SECOND {
                     return Err(Error::ArcInvalid { arc });
                 }
 
                 self.state = State::Body;
-                self.bytes[0] = checked_add!(
-                    checked_mul!(checked_add!(ARC_MAX_SECOND, 1), first_arc),
-                    arc
-                ) as u8;
-                self.cursor = 1;
-                Ok(self)
+                let root =
+                    checked_add!(checked_mul!(first_arc as u64, ROOT_ARC_STRIDE), arc as u64);
+                self.encode_base128(root)
             }
-            State::Body => self.encode_base128(arc),
+            State::Body => self.encode_base128(arc as u64),
         }
     }
 
@@ -93,7 +90,7 @@ impl<const MAX_SIZE: usize> Encoder<MAX_SIZE> {
     }
 
     /// Encode base 128.
-    const fn encode_base128(mut self, arc: Arc) -> Result<Self> {
+    const fn encode_base128(mut self, arc: u64) -> Result<Self> {
         let nbytes = base128_len(arc);
         let end_pos = checked_add!(self.cursor, nbytes);
 
@@ -117,7 +114,7 @@ impl<const MAX_SIZE: usize> Encoder<MAX_SIZE> {
 }
 
 /// Compute the length of an arc when encoded in base 128.
-const fn base128_len(arc: Arc) -> usize {
+const fn base128_len(arc: u64) -> usize {
     match arc {
         0..=0x7f => 1,              // up to 7 bits
         0x80..=0x3fff => 2,         // up to 14 bits
@@ -127,8 +124,8 @@ const fn base128_len(arc: Arc) -> usize {
     }
 }
 
-/// Compute the big endian base 128 encoding of the given [`Arc`] at the given byte.
-const fn base128_byte(arc: Arc, pos: usize, total: usize) -> Result<u8> {
+/// Compute the big endian base 128 encoding of the given value at the given byte.
+const fn base128_byte(arc: u64, pos: usize, total: usize) -> Result<u8> {
     debug_assert!(pos < total);
     let last_byte = checked_add!(pos, 1) == total;
     let mask = if last_byte { 0 } else { 0b10000000 };

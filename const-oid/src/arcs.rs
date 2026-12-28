@@ -21,8 +21,14 @@ pub type Arc = u32;
 /// Maximum value of the first arc in an OID.
 pub(crate) const ARC_MAX_FIRST: Arc = 2;
 
-/// Maximum value of the second arc in an OID.
+/// Maximum value of the second arc in an OID when the first arc is 0 or 1.
 pub(crate) const ARC_MAX_SECOND: Arc = 39;
+
+/// Stride between consecutive first-arc values in the root subidentifier.
+pub(crate) const ROOT_ARC_STRIDE: u64 = 40;
+
+/// Base value of the root subidentifier when the first arc is 2.
+const ROOT_ARC_2_BASE: u64 = 80;
 
 /// [`Iterator`] over [`Arc`] values (a.k.a. nodes) in an [`ObjectIdentifier`].
 ///
@@ -52,15 +58,14 @@ impl<'a> Arcs<'a> {
         match self.cursor {
             // Indicates we're on the root arc
             None => {
-                let root_byte = *self.bytes.first().ok_or(Error::Empty)?;
-                let root = RootArcs::try_from(root_byte)?;
+                let (first, _, _) = decode_root_arcs(self.bytes)?;
                 self.cursor = Some(0);
-                Ok(Some(root.first_arc()))
+                Ok(Some(first))
             }
             Some(0) => {
-                let root = RootArcs::try_from(self.bytes[0])?;
-                self.cursor = Some(1);
-                Ok(Some(root.second_arc()))
+                let (_, second, next) = decode_root_arcs(self.bytes)?;
+                self.cursor = Some(next);
+                Ok(Some(second))
             }
             Some(offset) => {
                 let mut result: Arc = 0;
@@ -112,61 +117,49 @@ impl Iterator for Arcs<'_> {
     }
 }
 
-/// Byte containing the first and second arcs of an OID.
+/// Decode the root subidentifier containing the first two arcs.
 ///
-/// This is represented this way in order to reduce the overall size of the
-/// [`ObjectIdentifier`] struct.
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-struct RootArcs(u8);
+/// X.690 encodes the first two arcs as `first * 40 + second`, with the
+/// restriction that `second <= 39` only applies when `first` is 0 or 1.
+/// For `first == 2`, the subidentifier can be multi-byte base 128.
+fn decode_root_arcs(bytes: &[u8]) -> Result<(Arc, Arc, usize)> {
+    let mut subidentifier: u64 = 0;
+    let mut len: usize = 0;
 
-impl RootArcs {
-    /// Create [`RootArcs`] from the first and second arc values represented
-    /// as `Arc` integers.
-    pub(crate) const fn new(first_arc: Arc, second_arc: Arc) -> Result<Self> {
-        if first_arc > ARC_MAX_FIRST {
-            return Err(Error::ArcInvalid { arc: first_arc });
+    loop {
+        let byte = match bytes.get(len).copied() {
+            Some(byte) => byte,
+            None if len == 0 => return Err(Error::Empty),
+            None => return Err(Error::Base128),
+        };
+
+        len = checked_add!(len, 1);
+        subidentifier = match subidentifier
+            .checked_mul(0x80)
+            .and_then(|value| value.checked_add((byte & 0x7f) as u64))
+        {
+            Some(value) => value,
+            None => return Err(Error::ArcTooBig),
+        };
+
+        if byte & 0x80 == 0 {
+            break;
+        }
+    }
+
+    let (first, second) = if subidentifier < ROOT_ARC_STRIDE {
+        (0, subidentifier)
+    } else if subidentifier < ROOT_ARC_2_BASE {
+        (1, checked_sub!(subidentifier, ROOT_ARC_STRIDE))
+    } else {
+        let second = checked_sub!(subidentifier, ROOT_ARC_2_BASE);
+
+        if second > Arc::MAX as u64 {
+            return Err(Error::ArcTooBig);
         }
 
-        if second_arc > ARC_MAX_SECOND {
-            return Err(Error::ArcInvalid { arc: second_arc });
-        }
+        (2, second)
+    };
 
-        // The checks above ensure this operation will not overflow
-        #[allow(clippy::arithmetic_side_effects)]
-        let byte = (first_arc * (ARC_MAX_SECOND + 1)) as u8 + second_arc as u8;
-
-        Ok(Self(byte))
-    }
-
-    /// Get the value of the first arc
-    #[allow(clippy::arithmetic_side_effects)]
-    pub(crate) const fn first_arc(self) -> Arc {
-        self.0 as Arc / (ARC_MAX_SECOND + 1)
-    }
-
-    /// Get the value of the second arc
-    #[allow(clippy::arithmetic_side_effects)]
-    pub(crate) const fn second_arc(self) -> Arc {
-        self.0 as Arc % (ARC_MAX_SECOND + 1)
-    }
-}
-
-impl TryFrom<u8> for RootArcs {
-    type Error = Error;
-
-    // Ensured not to overflow by constructor invariants
-    #[allow(clippy::arithmetic_side_effects)]
-    fn try_from(octet: u8) -> Result<Self> {
-        let first = octet as Arc / (ARC_MAX_SECOND + 1);
-        let second = octet as Arc % (ARC_MAX_SECOND + 1);
-        let result = Self::new(first, second)?;
-        debug_assert_eq!(octet, result.0);
-        Ok(result)
-    }
-}
-
-impl From<RootArcs> for u8 {
-    fn from(root_arcs: RootArcs) -> u8 {
-        root_arcs.0
-    }
+    Ok((first as Arc, second as Arc, len))
 }

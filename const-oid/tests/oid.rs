@@ -22,6 +22,18 @@ const EXAMPLE_OID_2_STR: &str = "2.16.840.1.101.3.4.1.42";
 const EXAMPLE_OID_2_BER: &[u8] = &hex!("60864801650304012A");
 const EXAMPLE_OID_2: ObjectIdentifier = ObjectIdentifier::new_unwrap(EXAMPLE_OID_2_STR);
 
+/// Example OID value with a root arc of `2` and a second arc above 39.
+const EXAMPLE_OID_2_LARGE_SECOND_STR: &str = "2.999.3";
+const EXAMPLE_OID_2_LARGE_SECOND_BER: &[u8] = &hex!("883703");
+const EXAMPLE_OID_2_LARGE_SECOND: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap(EXAMPLE_OID_2_LARGE_SECOND_STR);
+
+/// Example OID value with a root arc of `2` and the maximum second arc.
+const EXAMPLE_OID_2_MAX_SECOND_STR: &str = "2.4294967295.3";
+const EXAMPLE_OID_2_MAX_SECOND_BER: &[u8] = &hex!("908080804F03");
+const EXAMPLE_OID_2_MAX_SECOND: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap(EXAMPLE_OID_2_MAX_SECOND_STR);
+
 /// Example OID value with a large arc
 const EXAMPLE_OID_LARGE_ARC_0_STR: &str = "1.2.16384";
 const EXAMPLE_OID_LARGE_ARC_0_BER: &[u8] = &hex!("2A818000");
@@ -73,6 +85,52 @@ fn from_bytes_oid_2() {
     assert_eq!(oid.arc(0).unwrap(), 2);
     assert_eq!(oid.arc(1).unwrap(), 16);
     assert_eq!(oid.arc(2).unwrap(), 840);
+}
+
+#[test]
+fn from_bytes_oid_2_large_second() {
+    assert_eq!(
+        EXAMPLE_OID_2_LARGE_SECOND.as_bytes(),
+        EXAMPLE_OID_2_LARGE_SECOND_BER
+    );
+    assert_eq!(
+        EXAMPLE_OID_2_LARGE_SECOND.to_string(),
+        EXAMPLE_OID_2_LARGE_SECOND_STR
+    );
+    assert_eq!(
+        EXAMPLE_OID_2_LARGE_SECOND.arcs().collect::<Vec<_>>(),
+        vec![2, 999, 3]
+    );
+
+    let parsed = ObjectIdentifier::from_bytes(EXAMPLE_OID_2_LARGE_SECOND_BER).unwrap();
+    assert_eq!(parsed, EXAMPLE_OID_2_LARGE_SECOND);
+    assert_eq!(
+        ObjectIdentifier::from_arcs([2, 999, 3]).unwrap(),
+        EXAMPLE_OID_2_LARGE_SECOND
+    );
+
+    assert_eq!(
+        EXAMPLE_OID_2_MAX_SECOND.as_bytes(),
+        EXAMPLE_OID_2_MAX_SECOND_BER
+    );
+    assert_eq!(
+        EXAMPLE_OID_2_MAX_SECOND.to_string(),
+        EXAMPLE_OID_2_MAX_SECOND_STR
+    );
+    assert_eq!(
+        ObjectIdentifier::from_bytes(EXAMPLE_OID_2_MAX_SECOND_BER).unwrap(),
+        EXAMPLE_OID_2_MAX_SECOND
+    );
+    assert_eq!(
+        ObjectIdentifier::from_arcs([2, u32::MAX, 3]).unwrap(),
+        EXAMPLE_OID_2_MAX_SECOND
+    );
+
+    // Second arc above `u32::MAX` is rejected.
+    assert_eq!(
+        ObjectIdentifier::from_bytes(&hex!("908080805003")),
+        Err(Error::ArcTooBig)
+    );
 }
 
 /// 1.2.16384

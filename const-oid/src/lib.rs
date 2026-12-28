@@ -59,7 +59,7 @@ const DEFAULT_MAX_SIZE: usize = 39;
 ///
 /// - The OID MUST have at least 3 arcs
 /// - The first arc MUST be within the range 0-2
-/// - The second arc MUST be within the range 0-39
+/// - The second arc MUST be within the range 0-39 when the first arc is 0 or 1
 /// - The BER/DER encoding of the OID MUST be shorter than
 ///   [`ObjectIdentifier::MAX_SIZE`]
 #[derive(Clone, Copy, Eq, Hash, PartialEq, PartialOrd, Ord)]

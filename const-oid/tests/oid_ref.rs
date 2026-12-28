@@ -18,6 +18,12 @@ const EXAMPLE_OID_2_STR: &str = "2.16.840.1.101.3.4.1.42";
 const EXAMPLE_OID_2_BER: &[u8] = &hex!("60864801650304012A");
 const EXAMPLE_OID_2: ObjectIdentifier = ObjectIdentifier::new_unwrap(EXAMPLE_OID_2_STR);
 
+/// Example OID value with a root arc of `2` and a second arc above 39.
+const EXAMPLE_OID_2_LARGE_SECOND_STR: &str = "2.999.3";
+const EXAMPLE_OID_2_LARGE_SECOND_BER: &[u8] = &hex!("883703");
+const EXAMPLE_OID_2_LARGE_SECOND: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap(EXAMPLE_OID_2_LARGE_SECOND_STR);
+
 /// Example OID value with a large arc
 const EXAMPLE_OID_LARGE_ARC_STR: &str = "0.9.2342.19200300.100.1.1";
 const EXAMPLE_OID_LARGE_ARC_BER: &[u8] = &hex!("0992268993F22C640101");
@@ -51,6 +57,12 @@ fn from_bytes() {
     assert_eq!(oid3.arc(6).unwrap(), 1);
     assert_eq!(oid3, &EXAMPLE_OID_LARGE_ARC);
 
+    let oid4 = ObjectIdentifierRef::from_bytes(EXAMPLE_OID_2_LARGE_SECOND_BER).unwrap();
+    assert_eq!(oid4.arc(0).unwrap(), 2);
+    assert_eq!(oid4.arc(1).unwrap(), 999);
+    assert_eq!(oid4.arc(2).unwrap(), 3);
+    assert_eq!(oid4, &EXAMPLE_OID_2_LARGE_SECOND);
+
     // Empty
     assert_eq!(ObjectIdentifierRef::from_bytes(&[]), Err(Error::Empty));
 }
@@ -68,4 +80,7 @@ fn display() {
 
     let oid3 = ObjectIdentifierRef::from_bytes(EXAMPLE_OID_LARGE_ARC_BER).unwrap();
     assert_eq!(oid3.to_string(), EXAMPLE_OID_LARGE_ARC_STR);
+
+    let oid4 = ObjectIdentifierRef::from_bytes(EXAMPLE_OID_2_LARGE_SECOND_BER).unwrap();
+    assert_eq!(oid4.to_string(), EXAMPLE_OID_2_LARGE_SECOND_STR);
 }
