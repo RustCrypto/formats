@@ -270,6 +270,7 @@ mod tests {
         });
 
         Type::Path(TypePath {
+            attrs: Vec::new(),
             qself: None,
             path: Path {
                 leading_colon: None,
