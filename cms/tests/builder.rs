@@ -6,7 +6,7 @@ use cipher::{BlockModeDecrypt, BlockModeEncrypt, BlockSizeUser, Iv, IvSizeUser, 
 use cms::builder::{
     ContentEncryptionAlgorithm, EnvelopedDataBuilder, KeyEncryptionInfo,
     KeyTransRecipientInfoBuilder, PasswordRecipientInfoBuilder, PwriEncryptor, SignedDataBuilder,
-    SignerInfoBuilder, create_signing_time_attribute,
+    SignerInfoBuilder, create_message_digest_attribute, create_signing_time_attribute,
 };
 use cms::cert::{CertificateChoices, IssuerAndSerialNumber};
 use cms::content_info::ContentInfo;
@@ -14,7 +14,7 @@ use cms::enveloped_data::RecipientInfo::Ktri;
 use cms::enveloped_data::{
     EnvelopedData, PasswordRecipientInfo, RecipientIdentifier, RecipientInfo,
 };
-use cms::signed_data::{EncapsulatedContentInfo, SignedData, SignerIdentifier};
+use cms::signed_data::{EncapsulatedContentInfo, SignedAttributes, SignedData, SignerIdentifier};
 use const_oid::ObjectIdentifier;
 use der::asn1::{OctetString, OctetStringRef, PrintableString, SetOfVec};
 use der::{Any, AnyRef, Decode, DecodePem, Encode, Tag, Tagged};
@@ -24,10 +24,11 @@ use pkcs5::pbes2::Pbkdf2Params;
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::rand_core::CryptoRng;
 use rsa::{Pkcs1v15Encrypt, pkcs1v15, pss};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use signature::Verifier;
 use spki::AlgorithmIdentifierOwned;
 use x509_cert::attr::{Attribute, AttributeValue};
+use x509_cert::builder::Builder;
 use x509_cert::serial_number::SerialNumber;
 
 // Modules
@@ -969,4 +970,65 @@ fn test_create_password_recipient_info() {
             "Arbitrary unencrypted content".as_bytes()
         )
     };
+}
+
+#[test]
+fn test_signer_info_builder_message_digest_attribute() {
+    let content = EncapsulatedContentInfo {
+        econtent_type: const_oid::db::rfc5911::ID_DATA,
+        econtent: Some(Any::new(Tag::OctetString, b"hello".to_vec()).unwrap()),
+    };
+    let digest_algorithm = AlgorithmIdentifierOwned {
+        oid: const_oid::db::rfc5912::ID_SHA_256,
+        parameters: None,
+    };
+    let signer = rsa_pss_signer();
+    let digest = Sha256::digest(b"hello").to_vec();
+
+    // A pre-supplied message-digest attribute with the right value is accepted and
+    // is not duplicated by the builder.
+    let mut builder = SignerInfoBuilder::new(
+        signer_identifier(1),
+        digest_algorithm.clone(),
+        &content,
+        None,
+    )
+    .unwrap();
+    builder
+        .add_signed_attribute(create_message_digest_attribute(&digest).unwrap())
+        .unwrap();
+    let signed_attrs_der = builder.finalize(&signer).unwrap();
+    let signed_attrs = SignedAttributes::from_der(&signed_attrs_der).unwrap();
+    let message_digest_attrs: Vec<_> = signed_attrs
+        .iter()
+        .filter(|attr| attr.oid == const_oid::db::rfc5911::ID_MESSAGE_DIGEST)
+        .collect();
+    assert_eq!(message_digest_attrs.len(), 1);
+    let value = message_digest_attrs[0].values.get(0).unwrap();
+    assert_eq!(value.tag(), Tag::OctetString);
+    assert_eq!(value.value(), digest.as_slice());
+
+    // Two message-digest attributes are rejected.
+    let mut builder = SignerInfoBuilder::new(
+        signer_identifier(1),
+        digest_algorithm.clone(),
+        &content,
+        None,
+    )
+    .unwrap();
+    builder
+        .add_signed_attribute(create_message_digest_attribute(&digest).unwrap())
+        .unwrap();
+    builder
+        .add_signed_attribute(create_message_digest_attribute(&digest).unwrap())
+        .unwrap();
+    assert!(builder.finalize(&signer).is_err());
+
+    // A single message-digest attribute with a different value is rejected.
+    let mut builder =
+        SignerInfoBuilder::new(signer_identifier(1), digest_algorithm, &content, None).unwrap();
+    builder
+        .add_signed_attribute(create_message_digest_attribute(&[0u8; 32]).unwrap())
+        .unwrap();
+    assert!(builder.finalize(&signer).is_err());
 }
