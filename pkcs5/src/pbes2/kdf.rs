@@ -222,10 +222,10 @@ impl Pbkdf2Params {
     /// Initialize PBKDF2-HMAC-SHA256 with the given iteration count and salt.
     ///
     /// # Errors
-    /// Returns [`Error::AlgorithmParametersInvalid`] if `iteration_count` exceeds
-    /// [`Pbkdf2Params::MAX_ITERATION_COUNT`] or `salt` exceeds [`Salt::MAX_LEN`].
+    /// Returns [`Error::AlgorithmParametersInvalid`] if `iteration_count` is zero or
+    /// exceeds [`Pbkdf2Params::MAX_ITERATION_COUNT`], or `salt` exceeds [`Salt::MAX_LEN`].
     pub fn hmac_sha256(iteration_count: u32, salt: &[u8]) -> Result<Self> {
-        if iteration_count > Self::MAX_ITERATION_COUNT {
+        if iteration_count == 0 || iteration_count > Self::MAX_ITERATION_COUNT {
             return Err(Self::INVALID_ERR);
         }
 
@@ -279,7 +279,7 @@ impl TryFrom<AnyRef<'_>> for Pbkdf2Params {
     fn try_from(any: AnyRef<'_>) -> der::Result<Self> {
         any.sequence(|reader| {
             // TODO(tarcieri): support salt `CHOICE` w\ `AlgorithmIdentifier`
-            Ok(Self {
+            let params = Self {
                 salt: reader.decode()?,
                 iteration_count: reader.decode()?,
                 key_length: reader.decode()?,
@@ -287,7 +287,14 @@ impl TryFrom<AnyRef<'_>> for Pbkdf2Params {
                     .map(TryInto::try_into)
                     .transpose()?
                     .unwrap_or_default(),
-            })
+            };
+
+            // RFC 8018 Appendix A.2: `iterationCount INTEGER (1..MAX)`
+            if params.iteration_count == 0 {
+                return Err(Tag::Integer.value_error().into());
+            }
+
+            Ok(params)
         })
     }
 }
