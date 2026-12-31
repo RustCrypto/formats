@@ -13,10 +13,13 @@ use std::io::{Read, Write};
 impl<T: Size> Size for Option<T> {
     #[inline]
     fn tls_serialized_len(&self) -> usize {
-        1 + match self {
-            Some(v) => v.tls_serialized_len(),
-            None => 0,
-        }
+        crate::len_add(
+            1,
+            match self {
+                Some(v) => v.tls_serialized_len(),
+                None => 0,
+            },
+        )
     }
 }
 
@@ -32,11 +35,11 @@ impl<T: Serialize> Serialize for Option<T> {
     fn tls_serialize<W: Write>(&self, writer: &mut W) -> Result<usize, Error> {
         match self {
             Some(e) => {
-                writer.write_all(&[1])?;
+                crate::write_all(writer, &[1])?;
                 e.tls_serialize(writer).map(|l| l + 1)
             }
             None => {
-                writer.write_all(&[0])?;
+                crate::write_all(writer, &[0])?;
                 Ok(1)
             }
         }
@@ -157,7 +160,7 @@ macro_rules! impl_unsigned {
             #[inline]
             fn tls_serialize<W: Write>(&self, writer: &mut W) -> Result<usize, Error> {
                 let bytes = &self.to_be_bytes();
-                writer.write_all(bytes)?;
+                crate::write_all(writer, bytes)?;
                 Ok($bytes)
             }
         }
@@ -244,7 +247,7 @@ where
 {
     #[inline(always)]
     fn tls_serialized_len(&self) -> usize {
-        self.0.tls_serialized_len() + self.1.tls_serialized_len()
+        crate::len_add(self.0.tls_serialized_len(), self.1.tls_serialized_len())
     }
 }
 
@@ -303,7 +306,10 @@ where
 {
     #[inline(always)]
     fn tls_serialized_len(&self) -> usize {
-        self.0.tls_serialized_len() + self.1.tls_serialized_len() + self.2.tls_serialized_len()
+        crate::len_add(
+            crate::len_add(self.0.tls_serialized_len(), self.1.tls_serialized_len()),
+            self.2.tls_serialized_len(),
+        )
     }
 }
 

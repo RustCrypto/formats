@@ -32,7 +32,7 @@ macro_rules! impl_byte_size {
         /// The serialized len
         #[inline(always)]
         fn tls_serialized_byte_length(&$self) -> usize {
-            $self.as_slice().len() + $len_len
+            crate::len_add($self.as_slice().len(), $len_len)
         }
     }
 }
@@ -189,7 +189,7 @@ macro_rules! impl_byte_serialize {
 
             // Now serialize the elements
             let bytes = $self.as_slice();
-            writer.write_all(bytes)?;
+            crate::write_all(writer, bytes)?;
             written += bytes.len();
 
             $self.assert_written_bytes(tls_serialized_len, written)?;
@@ -202,8 +202,8 @@ macro_rules! impl_serialize_common {
     ($self:ident, $size:ty, $name:ident, $len_len:literal $(,#[$std_enabled:meta])?) => {
         $(#[$std_enabled])?
         fn get_content_lengths(&$self) -> Result<(usize, usize), Error> {
-            // Sum the element lengths with an overflow check on platforms where
-            // `usize` is narrow enough for it to matter (see `crate::len_add`).
+            // Sum the element lengths with an overflow check
+            // (see `crate::checked_len_add`).
             // Computing `byte_length` directly (rather than deriving it from
             // `tls_serialized_len()`) lets us reject a true overflow instead of
             // trusting a possibly-saturated value from the `Size` impl.
@@ -214,25 +214,15 @@ macro_rules! impl_serialize_common {
             let tls_serialized_len = crate::checked_len_add(byte_length, $len_len)?;
 
             let max_len = <$size>::MAX.try_into().unwrap();
-            debug_assert!(
-                byte_length <= max_len,
-                "Vector length can't be encoded in the vector length a {} >= {}",
-                byte_length,
-                max_len
-            );
             if byte_length > max_len {
                 return Err(Error::InvalidVectorLength);
             }
             Ok((tls_serialized_len, byte_length))
         }
 
+        // Not an assertion: a mismatch is returned as `Error::EncodingError`.
         $(#[$std_enabled])?
         fn assert_written_bytes(&$self, tls_serialized_len: usize, written: usize) -> Result<(), Error> {
-            debug_assert_eq!(
-                written, tls_serialized_len,
-                "{} bytes should have been serialized but {} were written",
-                tls_serialized_len, written
-            );
             if written != tls_serialized_len {
                 return Err(Error::EncodingError(format!(
                     "{} bytes should have been serialized but {} were written",
