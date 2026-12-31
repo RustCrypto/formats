@@ -29,6 +29,8 @@ mod sequence;
 mod sequence_of;
 mod set_of;
 mod teletex_string;
+#[cfg(feature = "alloc")]
+mod universal_string;
 mod utc_time;
 mod utf8_string;
 mod videotex_string;
@@ -65,6 +67,7 @@ pub use self::{
     printable_string::PrintableString,
     set_of::SetOfVec,
     teletex_string::TeletexString,
+    universal_string::UniversalString,
 };
 
 #[cfg(feature = "heapless")]

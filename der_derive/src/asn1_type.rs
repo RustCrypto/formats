@@ -37,6 +37,9 @@ pub(crate) enum Asn1Type {
 
     /// ASN.1 `BMPString`.
     BmpString,
+
+    /// ASN.1 `UniversalString`.
+    UniversalString,
 }
 
 impl Asn1Type {
@@ -53,6 +56,7 @@ impl Asn1Type {
             Asn1Type::UtcTime => quote!(::der::Tag::UtcTime),
             Asn1Type::Utf8String => quote!(::der::Tag::Utf8String),
             Asn1Type::BmpString => quote!(::der::Tag::BmpString),
+            Asn1Type::UniversalString => quote!(::der::Tag::UniversalString),
         }
     }
 
@@ -100,6 +104,7 @@ impl Asn1Type {
             Asn1Type::UtcTime => quote!(::der::asn1::UtcTime),
             Asn1Type::Utf8String => quote!(::der::asn1::Utf8StringRef),
             Asn1Type::BmpString => quote!(::der::asn1::BmpString),
+            Asn1Type::UniversalString => quote!(::der::asn1::UniversalString),
         }
     }
 }
@@ -119,6 +124,7 @@ impl FromStr for Asn1Type {
             "UTCTime" => Ok(Self::UtcTime),
             "UTF8String" => Ok(Self::Utf8String),
             "BMPString" => Ok(Self::BmpString),
+            "UniversalString" => Ok(Self::UniversalString),
             _ => Err(ParseError),
         }
     }
@@ -137,6 +143,7 @@ impl fmt::Display for Asn1Type {
             Asn1Type::UtcTime => "UTCTime",
             Asn1Type::Utf8String => "UTF8String",
             Asn1Type::BmpString => "BMPString",
+            Asn1Type::UniversalString => "UniversalString",
         })
     }
 }

@@ -230,6 +230,9 @@ pub enum Tag {
     /// `GeneralString` tag: `27`.
     GeneralString,
 
+    /// `UniversalString` tag: `28`.
+    UniversalString,
+
     /// `BMPString` tag: `30`.
     BmpString,
 
@@ -293,6 +296,7 @@ impl Tag {
             0x18 => Tag::GeneralizedTime,
             0x1A => Tag::VisibleString,
             0x1B => Tag::GeneralString,
+            0x1C => Tag::UniversalString,
             0x1E => Tag::BmpString,
             #[cfg(feature = "ber")]
             0x24 if reader.encoding_rules().is_ber() => Tag::OctetString,
@@ -402,6 +406,7 @@ impl Tag {
             Tag::GeneralizedTime => TagNumber(24),
             Tag::VisibleString => TagNumber(26),
             Tag::GeneralString => TagNumber(27),
+            Tag::UniversalString => TagNumber(28),
             Tag::BmpString => TagNumber(30),
             Tag::Application { number, .. } => number,
             Tag::ContextSpecific { number, .. } => number,
@@ -601,6 +606,7 @@ impl fmt::Display for Tag {
             Tag::GeneralizedTime => f.write_str("GeneralizedTime"),
             Tag::VisibleString => f.write_str("VisibleString"),
             Tag::GeneralString => f.write_str("GeneralString"),
+            Tag::UniversalString => f.write_str("UniversalString"),
             Tag::BmpString => f.write_str("BMPString"),
             Tag::Sequence => f.write_str("SEQUENCE"),
             Tag::Application {
