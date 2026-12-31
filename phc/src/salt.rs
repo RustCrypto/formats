@@ -50,7 +50,7 @@ const INVARIANT_VIOLATED_MSG: &str = "salt string invariant violated";
 /// Additionally, the following length restrictions are enforced based on the
 /// guidelines from the spec:
 ///
-/// - Minimum length: **8**-bytes
+/// - Minimum length: **4**-bytes
 /// - Maximum length: **48**-bytes
 ///
 /// A maximum length is enforced based on the above recommendation for
@@ -87,8 +87,8 @@ pub struct Salt {
 
 #[allow(clippy::len_without_is_empty)]
 impl Salt {
-    /// Minimum length of a [`Salt`] (after "B64" decoding): 8-bytes.
-    pub const MIN_LENGTH: usize = 8;
+    /// Minimum length of a [`Salt`] (after "B64" decoding): 4-bytes.
+    pub const MIN_LENGTH: usize = 4;
 
     /// Maximum length of a [`Salt`] (after "B64" decoding): 48-bytes.
     ///
@@ -240,8 +240,8 @@ pub struct SaltString(StringBuf<{ SaltString::MAX_LENGTH }>);
 
 #[allow(clippy::len_without_is_empty)]
 impl SaltString {
-    /// Minimum length of "B64"-encoded [`SaltString`] string: 11-bytes (4-bytes encoded as "B64")
-    pub const MIN_LENGTH: usize = 11;
+    /// Minimum length of "B64"-encoded [`SaltString`] string: 6-bytes (4-bytes encoded as "B64")
+    pub const MIN_LENGTH: usize = 6;
 
     /// Maximum length of a "B64"-encoded [`SaltString`]: 64-bytes (48-bytes encoded as "B64")
     ///
@@ -357,12 +357,9 @@ mod tests {
 
     #[test]
     fn new_with_valid_min_length_input() {
-        let s = "abcdabcdabc";
+        let s = "ABCDBA";
         let salt = Salt::from_b64(s).unwrap();
-        assert_eq!(
-            salt.as_ref(),
-            &[0x69, 0xb7, 0x1d, 0x69, 0xb7, 0x1d, 0x69, 0xb7]
-        );
+        assert_eq!(salt.as_ref(), &[0x00, 0x10, 0x83, 0x04]);
     }
 
     #[test]
