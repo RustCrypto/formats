@@ -121,17 +121,33 @@ fn encode_pss_param_default() {
 fn new_pss_param() {
     let mut buf = [0_u8; 256];
 
-    let param = RsaPssParamsRef::new::<Sha1Mock>(20);
+    let param = RsaPssParamsRef::new::<Sha1Mock>(20u8);
     assert_eq!(
         param.encode_to_slice(&mut buf).unwrap(),
         RSA_PSS_PARAMETERS_DEFAULTS
     );
 
-    let param = RsaPssParamsRef::new::<Sha256Mock>(32);
+    let param = RsaPssParamsRef::new::<Sha256Mock>(32u32);
     assert_eq!(
         param.encode_to_slice(&mut buf).unwrap(),
         RSA_PSS_PARAMETERS_SHA2_256
     );
+
+    // RFC 8017 Appendix A.2.3: saltLength is unbounded INTEGER; RSA-3072/4096 with max salt
+    // exceeds u8::MAX (e.g., 350 or 478 bytes).
+    for salt_len in [222u32, 350, 478] {
+        let param = RsaPssParamsRef::new::<Sha256Mock>(salt_len);
+        let encoded = param.encode_to_slice(&mut buf).unwrap();
+        #[cfg(feature = "alloc")]
+        {
+            let decoded = <pkcs1::RsaPssParamsOwned as der::Decode>::from_der(encoded).unwrap();
+            assert_eq!(decoded.salt_len, salt_len);
+            assert_eq!(decoded.hash.oid, param.hash.oid);
+            assert_eq!(decoded.mask_gen.oid, param.mask_gen.oid);
+            assert_eq!(decoded.trailer_field, param.trailer_field);
+        }
+        let _ = encoded;
+    }
 }
 
 #[test]

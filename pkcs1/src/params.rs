@@ -90,7 +90,7 @@ pub struct RsaPssParams<Params> {
     pub mask_gen: AlgorithmIdentifier<AlgorithmIdentifier<Params>>,
 
     /// Salt length
-    pub salt_len: u8,
+    pub salt_len: u32,
 
     /// Trailer field (i.e. [`TrailerField::BC`])
     pub trailer_field: TrailerField,
@@ -98,9 +98,9 @@ pub struct RsaPssParams<Params> {
 
 impl<Params> RsaPssParams<Params> {
     /// Default RSA PSS Salt length in RsaPssParams
-    pub const SALT_LEN_DEFAULT: u8 = 20;
+    pub const SALT_LEN_DEFAULT: u32 = 20;
 
-    fn context_specific_salt_len(&self) -> Option<ContextSpecificRef<'_, u8>> {
+    fn context_specific_salt_len(&self) -> Option<ContextSpecificRef<'_, u32>> {
         if self.salt_len == Self::SALT_LEN_DEFAULT {
             None
         } else {
@@ -127,7 +127,7 @@ impl<Params> RsaPssParams<Params> {
 
 impl<'a> RsaPssParamsRef<'a> {
     /// Create new [`RsaPssParams`] for the provided digest and salt len
-    pub fn new<D>(salt_len: u8) -> Self
+    pub fn new<D>(salt_len: impl Into<u32>) -> Self
     where
         D: AssociatedOid,
     {
@@ -143,7 +143,7 @@ impl<'a> RsaPssParamsRef<'a> {
                     parameters: Some(AnyRef::NULL),
                 }),
             },
-            salt_len,
+            salt_len: salt_len.into(),
             trailer_field: Default::default(),
         }
     }
