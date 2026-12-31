@@ -1,7 +1,7 @@
 //! Name-related definitions as defined in X.501 (and updated by RFC 5280).
 
 use crate::{attr::AttributeTypeAndValue, ext::pkix::name::DirectoryString};
-use alloc::vec::Vec;
+use alloc::{borrow::Cow, vec::Vec};
 use const_oid::{
     ObjectIdentifier,
     db::{rfc3280, rfc4519},
@@ -190,6 +190,20 @@ impl Name {
     /// This will return [`der::Error`] if the content is not serialized as a string.
     pub fn common_name(&self) -> der::Result<Option<DirectoryString>> {
         self.by_oid(rfc4519::COMMON_NAME)
+    }
+
+    /// Returns the Common Name (CN) decoded as a UTF-8 string.
+    ///
+    /// Supports all RFC 5280 [`DirectoryString`] variants.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`der::Error`] if the CN attribute value cannot be decoded as a supported string.
+    pub fn common_name_utf8(&self) -> der::Result<Option<Cow<'_, str>>> {
+        self.iter()
+            .find(|atav| atav.oid == rfc4519::COMMON_NAME)
+            .map(|atav| DirectoryString::decode_any_to_utf8(&atav.value))
+            .transpose()
     }
 
     /// Returns the Country (C) found in the name.
