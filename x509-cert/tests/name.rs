@@ -429,3 +429,23 @@ fn decode_given_name() {
     Name::from_str("GN=my_name,SN=my_sn").unwrap();
     Name::from_str("givenName=my_name,SN=my_sn").unwrap();
 }
+
+#[test]
+fn directory_string_universal_and_common_name_utf8() {
+    use const_oid::db::rfc4519::COMMON_NAME;
+    use der::asn1::{Any, UniversalString};
+    use x509_cert::attr::AttributeTypeAndValue;
+    use x509_cert::name::{RdnSequence, RelativeDistinguishedName};
+
+    let univ = UniversalString::from_utf8("UEFI PK").unwrap();
+    let rdn = RelativeDistinguishedName::try_from(vec![AttributeTypeAndValue {
+        oid: COMMON_NAME,
+        value: Any::encode_from(&univ).unwrap(),
+    }])
+    .unwrap();
+    let mut seq = RdnSequence::default();
+    seq.push(rdn);
+    let name = Name::from_der(&seq.to_der().unwrap()).unwrap();
+    assert_eq!(name.common_name().unwrap().unwrap().value(), "UEFI PK");
+    assert_eq!(name.common_name_utf8().unwrap().unwrap(), "UEFI PK");
+}

@@ -3,7 +3,7 @@ use alloc::string::String;
 use alloc::string::ToString;
 use der::{
     Choice, ValueOrd,
-    asn1::{Any, BmpString, PrintableString, TeletexString},
+    asn1::{Any, BmpString, PrintableString, TeletexString, UniversalString},
 };
 
 /// DirectoryString as defined in [RFC 5280 Section 4.2.1.4].
@@ -38,10 +38,6 @@ use der::{
 /// use.
 /// ```
 ///
-/// The implication of the above paragraph is that `PrintableString` and
-/// `UTF8String` are the new types and the other types are legacy. Until
-/// the need arises, we only support `PrintableString` and `UTF8String`.
-///
 /// [RFC 5280 Section 4.2.1.4]: https://www.rfc-editor.org/info/rfc5280#section-4.2.1.4
 #[derive(Clone, Debug, Eq, PartialEq, Choice, ValueOrd)]
 #[allow(missing_docs)]
@@ -51,6 +47,9 @@ pub enum DirectoryString {
 
     #[asn1(type = "TeletexString")]
     TeletexString(TeletexString),
+
+    #[asn1(type = "UniversalString")]
+    UniversalString(UniversalString),
 
     #[asn1(type = "UTF8String")]
     Utf8String(String),
@@ -67,12 +66,21 @@ impl<'a> TryFrom<&'a Any> for DirectoryString {
 }
 
 impl DirectoryString {
+    /// Decode an ASN.1 `ANY` attribute value to a UTF-8 string.
+    ///
+    /// Supports all standard RFC 5280 `DirectoryString` variants (`PrintableString`,
+    /// `TeletexString`, `UniversalString`, `UTF8String`, `BMPString`).
+    pub fn decode_any_to_utf8(any: &Any) -> der::Result<Cow<'_, str>> {
+        Self::try_from(any).map(|ds| Cow::Owned(ds.value().into_owned()))
+    }
+
     /// Returns `Borrowed` variant for UTF-8 compatible strings
     /// and `Owned` variant otherwise.
     pub fn value(&self) -> Cow<'_, str> {
         match self {
             Self::PrintableString(s) => Cow::Borrowed(s.as_ref()),
             Self::TeletexString(s) => Cow::Borrowed(s.as_ref()),
+            Self::UniversalString(s) => Cow::Owned(s.to_string()),
             Self::Utf8String(s) => Cow::Borrowed(s.as_ref()),
             Self::BmpString(s) => Cow::Owned(s.to_string()),
         }
@@ -80,7 +88,8 @@ impl DirectoryString {
 
     /// Returns `&str` for `PrintableString`, `TeletexString` and `Utf8String`
     ///
-    /// Warning: Returns `""` empty string for [`DirectoryString::BmpString`] variant
+    /// Warning: Returns `""` empty string for [`DirectoryString::BmpString`] and
+    /// [`DirectoryString::UniversalString`] variants
     #[deprecated(since = "0.3.0-pre.0", note = "use `DirectoryString::value` instead")]
     #[allow(clippy::should_implement_trait)]
     pub fn as_ref(&self) -> &str {
@@ -88,8 +97,8 @@ impl DirectoryString {
             Self::PrintableString(s) => s.as_ref(),
             Self::TeletexString(s) => s.as_ref(),
             Self::Utf8String(s) => s.as_ref(),
-            // BMPString is not str-compatible
-            Self::BmpString(_s) => "",
+            // BMPString and UniversalString are not str-compatible
+            Self::BmpString(_) | Self::UniversalString(_) => "",
         }
     }
 }
