@@ -319,7 +319,13 @@ impl<'a> Decode<'a> for Length {
                 let length = Length::from(decoded_len);
 
                 // X.690 Section 10.1: DER lengths must be encoded with a minimum
-                // number of octets
+                // number of octets. Under BER (X.690 Section 8.1.3.5), non-minimal
+                // definite long-form lengths are permitted.
+                #[cfg(feature = "ber")]
+                if reader.encoding_rules().is_ber() {
+                    return Ok(length);
+                }
+
                 if length.initial_octet() == Some(tag) {
                     Ok(length)
                 } else {
@@ -496,5 +502,41 @@ mod tests {
             Length::ONE.der_cmp(&Length::ZERO).unwrap(),
             Ordering::Greater
         );
+    }
+
+    #[cfg(feature = "ber")]
+    #[test]
+    fn decode_ber_non_minimal_definite() {
+        use crate::EncodingRules;
+
+        // X.690 Section 8.1.3.5 allows non-minimal long-form definite lengths in BER.
+        assert_eq!(Length::from_ber(&[0x81, 0x00]).unwrap(), Length::ZERO);
+        assert_eq!(Length::from_ber(&[0x81, 0x05]).unwrap(), Length::new(5));
+        assert_eq!(Length::from_ber(&[0x81, 0x7F]).unwrap(), Length::new(0x7F));
+        assert_eq!(
+            Length::from_ber(&[0x82, 0x00, 0x05]).unwrap(),
+            Length::new(5)
+        );
+        assert_eq!(
+            Length::from_ber(&[0x84, 0x00, 0x00, 0x00, 0x7F]).unwrap(),
+            Length::new(0x7F)
+        );
+
+        // DER must continue to reject non-minimal lengths.
+        assert_eq!(
+            Length::from_der(&[0x81, 0x05]).unwrap_err().kind(),
+            ErrorKind::Overlength
+        );
+        assert_eq!(
+            Length::from_der(&[0x82, 0x00, 0x80]).unwrap_err().kind(),
+            ErrorKind::Overlength
+        );
+
+        // Verify Reader::tlv_bytes handles non-minimal definite lengths accurately in BER.
+        let tlv = &[0x04, 0x82, 0x00, 0x02, 0xAA, 0xBB];
+        let mut reader =
+            crate::SliceReader::new_with_encoding_rules(tlv, EncodingRules::Ber).unwrap();
+        assert_eq!(crate::Reader::tlv_bytes(&mut reader).unwrap(), tlv);
+        assert!(crate::Reader::is_finished(&reader));
     }
 }

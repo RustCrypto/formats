@@ -25,6 +25,9 @@ impl<'a> DecodeValue<'a> for bool {
         match reader.read_byte()? {
             FALSE_OCTET => Ok(false),
             TRUE_OCTET => Ok(true),
+            // X.690 Section 8.2.2: under BER, any non-zero single octet represents TRUE.
+            #[cfg(feature = "ber")]
+            _ if reader.encoding_rules().is_ber() => Ok(true),
             _ => Err(reader.error(Self::TAG.non_canonical_error())),
         }
     }
@@ -102,5 +105,14 @@ mod tests {
     #[test]
     fn reject_non_canonical() {
         assert!(bool::from_der(&[0x01, 0x01, 0x01]).is_err());
+    }
+
+    #[cfg(feature = "ber")]
+    #[test]
+    fn decode_ber_non_zero_true() {
+        assert_eq!(false, bool::from_ber(&[0x01, 0x01, 0x00]).unwrap());
+        assert_eq!(true, bool::from_ber(&[0x01, 0x01, 0x01]).unwrap());
+        assert_eq!(true, bool::from_ber(&[0x01, 0x01, 0x42]).unwrap());
+        assert_eq!(true, bool::from_ber(&[0x01, 0x01, 0xFF]).unwrap());
     }
 }

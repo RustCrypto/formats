@@ -7,8 +7,8 @@ pub(crate) mod slice;
 mod position;
 
 use crate::{
-    Decode, DecodeValue, Encode, EncodingRules, Error, ErrorKind, FixedTag, Header, Length, Tag,
-    TagMode, TagNumber, asn1::ContextSpecific,
+    Decode, DecodeValue, EncodingRules, Error, ErrorKind, FixedTag, Header, Length, Tag, TagMode,
+    TagNumber, asn1::ContextSpecific,
 };
 
 #[cfg(feature = "alloc")]
@@ -237,8 +237,10 @@ pub trait Reader<'r>: Clone {
     /// # Errors
     /// If a decoding error occurred, or a length calculation overflowed.
     fn tlv_bytes(&mut self) -> Result<&'r [u8], Error> {
-        let header = Header::peek(self)?;
-        let header_len = header.encoded_len()?;
+        let mut peek = self.clone();
+        let start = peek.position();
+        let header = Header::decode(&mut peek)?;
+        let header_len = (peek.position() - start)?;
         self.read_slice((header_len + header.length())?)
     }
 }

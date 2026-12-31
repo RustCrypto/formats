@@ -94,6 +94,17 @@ where
         self.try_push(item)
     }
 
+    /// Sort the elements of this [`SetOf`] in lexicographical DER order according to [`DerOrd`].
+    ///
+    /// This is useful when a [`SetOf`] was decoded using [`EncodingRules::Ber`][crate::EncodingRules]
+    /// (which preserves wire order) and needs to be re-encoded as canonical DER (X.690 Section 11.6).
+    ///
+    /// # Errors
+    /// If a sorting error occurred.
+    pub fn sort(&mut self) -> Result<(), Error> {
+        der_sort(self.inner.as_mut())
+    }
+
     /// Borrow the elements of this [`SetOf`] as a slice.
     pub fn as_slice(&self) -> &[T] {
         self.inner.as_slice()
@@ -568,6 +579,18 @@ where
 
         self.inner.push(item);
         Ok(())
+    }
+
+    /// Sort the elements of this [`SetOfVec`] in lexicographical DER order according to [`DerOrd`].
+    ///
+    /// This is useful when a [`SetOfVec`] was decoded using [`EncodingRules::Ber`][crate::EncodingRules]
+    /// (which preserves wire order) and needs to be re-encoded as canonical DER (X.690 Section 11.6),
+    /// such as CMS `SignedAttributes` verification (RFC 5652 Section 5.4).
+    ///
+    /// # Errors
+    /// If a sorting error occurred.
+    pub fn sort(&mut self) -> Result<(), Error> {
+        der_sort(self.inner.as_mut())
     }
 
     /// Borrow the elements of this [`SetOfVec`] as a slice.
@@ -1112,5 +1135,25 @@ mod tests {
         let set = SetOfVec::try_from(vec).unwrap();
         assert_eq!(set.as_ref(), &[1, 1, 1, 3, 5, 5, 5]);
         assert_eq!(set.len(), 7);
+    }
+
+    #[cfg(all(feature = "alloc", feature = "ber"))]
+    #[test]
+    fn setofvec_sort_canonicalizes_ber_decoded_set() {
+        // Unsorted SET OF INTEGER: { 5, 1, 3 }
+        let ber = &[
+            0x31, 0x09, 0x02, 0x01, 0x05, 0x02, 0x01, 0x01, 0x02, 0x01, 0x03,
+        ];
+        let mut set = SetOfVec::<u16>::from_ber(ber).unwrap();
+        assert_eq!(set.as_slice(), &[5, 1, 3]);
+
+        set.sort().unwrap();
+        assert_eq!(set.as_slice(), &[1, 3, 5]);
+        assert_eq!(
+            set.to_der().unwrap(),
+            &[
+                0x31, 0x09, 0x02, 0x01, 0x01, 0x02, 0x01, 0x03, 0x02, 0x01, 0x05
+            ]
+        );
     }
 }
