@@ -1,0 +1,24 @@
+name = "TlsCodec"
+version = "0.1.0"
+defaultTargets = ["TlsCodec"]
+
+[[lean_lib]]
+name = "TlsCodec"
+# The extracted code uses names containing `__`, which the mathlib naming
+# linter flags. `weak.` avoids an "unknown option" error in files that do not
+# import mathlib.
+leanOptions = { weak.linter.style.nameCheck = false }
+
+# The aeneas Lean library has to match the aeneas binary that
+# `../../../hax.toml` pins: both come from aeneas fdaef843 (the binary is the
+# pereq-dev release `build-fdaef84`).
+[[require]]
+name = "aeneas"
+git = "https://github.com/cryspen/aeneas"
+rev = "fdaef843e0f23243607a6aafcf36cf1c551eb9ce"
+subDir = "backends/lean"
+
+[[require]]
+name = "hax"
+git = "https://github.com/cryspen/hax-lean"
+rev = "v0.3.41"
