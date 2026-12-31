@@ -14,6 +14,15 @@ use crate::{
 
 use super::integer::uint::strip_leading_zeroes;
 
+/// Number of bits in the fraction field of an IEEE 754 binary64 value.
+const FRACTION_BITS: u32 = 52;
+
+/// Mask selecting the fraction field of an IEEE 754 binary64 value.
+const FRACTION_MASK: u64 = (1 << FRACTION_BITS) - 1;
+
+/// Unbiased exponent of the least significant fraction bit of the smallest normal binary64 value.
+const MIN_NORMAL_LSB_EXPONENT: i32 = -1074;
+
 impl<'a> DecodeValue<'a> for f64 {
     type Error = Error;
 
@@ -37,38 +46,24 @@ impl<'a> DecodeValue<'a> for f64 {
             // Section 8.5.7.3
             let scaling_factor = mnth_bits_to_u8::<3, 2>(bytes);
 
-            // Section 8.5.7.4
-            let mantissa_start;
-            let exponent = match mnth_bits_to_u8::<1, 0>(bytes) {
-                0 => {
-                    mantissa_start = 2;
+            // Section 8.5.7.4: the exponent is a two's complement binary number
+            let (exponent, mantissa_start) = match mnth_bits_to_u8::<1, 0>(bytes) {
+                0 => match bytes.get(1) {
+                    Some(&e) => (i16::from(i8::from_be_bytes([e])), 2),
                     // Section 8.5.7.4: the exponent octet must follow the control octet
-                    if bytes.len() < 2 {
-                        return Err(reader.error(Tag::Real.value_error()));
-                    }
-                    let ebytes = (i16::from_be_bytes([0x0, bytes[1]])).to_be_bytes();
-                    u64::from_be_bytes([0x0, 0x0, 0x0, 0x0, 0x0, 0x0, ebytes[0], ebytes[1]])
-                }
-                1 => {
-                    mantissa_start = 3;
+                    None => return Err(reader.error(Tag::Real.value_error())),
+                },
+                1 => match bytes.get(1..3) {
+                    Some(&[e0, e1]) => (i16::from_be_bytes([e0, e1]), 3),
                     // Section 8.5.7.4: both exponent octets must follow the control octet
-                    if bytes.len() < 3 {
-                        return Err(reader.error(Tag::Real.value_error()));
-                    }
-                    let ebytes = (i16::from_be_bytes([bytes[1], bytes[2]])).to_be_bytes();
-                    u64::from_be_bytes([0x0, 0x0, 0x0, 0x0, 0x0, 0x0, ebytes[0], ebytes[1]])
-                }
+                    _ => return Err(reader.error(Tag::Real.value_error())),
+                },
                 _ => {
                     // Real related error: encoded exponent cannot be represented on an IEEE-754 double
                     return Err(reader.error(Tag::Real.value_error()));
                 }
             };
-            // Real related error: exponent outside the range of an IEEE-754 double
-            let exponent_value =
-                i16::from_be_bytes([exponent.to_be_bytes()[6], exponent.to_be_bytes()[7]]);
-            if !(-1023..=1023).contains(&exponent_value) {
-                return Err(reader.error(Tag::Real.value_error()));
-            }
+
             // Section 8.5.7.5: Read the remaining bytes for the mantissa
             let mantissa_bytes = &bytes[mantissa_start..];
             if mantissa_bytes.len() > 8 {
@@ -79,15 +74,16 @@ impl<'a> DecodeValue<'a> for f64 {
             for (pos, byte) in mantissa_bytes.iter().rev().enumerate() {
                 n_bytes[7 - pos] = *byte;
             }
-            let n = u64::from_be_bytes(n_bytes);
-            // Multiply byte 2^F corresponds to just a left shift
-            let mantissa = n << scaling_factor;
+            let mantissa = u64::from_be_bytes(n_bytes);
             if mantissa == 0 {
                 // Section 8.5.2: zero is encoded with no contents octets
                 return Err(reader.error(Tag::Real.value_error()));
             }
-            // Create the f64
-            Ok(encode_f64(sign, exponent, mantissa))
+
+            // Section 8.5.7: the value is `mantissa * 2^scaling_factor * 2^exponent`
+            let exponent = i32::from(exponent) + i32::from(scaling_factor);
+            binary_to_f64(sign, mantissa, exponent)
+                .ok_or_else(|| reader.error(Tag::Real.value_error()))
         } else if is_nth_bit_one::<6>(bytes) {
             // This either a special value, or it's the value minus zero is encoded, section 8.5.9 applies
             match mnth_bits_to_u8::<1, 0>(bytes) {
@@ -110,110 +106,72 @@ impl<'a> DecodeValue<'a> for f64 {
 
 impl EncodeValue for f64 {
     fn value_len(&self) -> Result<Length> {
-        if self.is_sign_positive() && (*self) < f64::MIN_POSITIVE {
-            // Zero: positive yet smaller than the minimum positive number
+        if *self == 0.0 && self.is_sign_positive() {
+            // Section 8.5.2: plus zero is encoded with no contents octets
             Ok(Length::ZERO)
-        } else if self.is_nan()
-            || self.is_infinite()
-            || (self.is_sign_negative() && -self < f64::MIN_POSITIVE)
-        {
-            // NaN, infinite (positive or negative), or negative zero (negative but its negative is less than the min positive number)
+        } else if self.is_nan() || self.is_infinite() || *self == 0.0 {
+            // NaN, infinite (positive or negative), or negative zero: section 8.5.9
             Ok(Length::ONE)
         } else {
-            // The length is that of the first octets plus those needed for the exponent plus those needed for the mantissa
-            let (_sign, exponent, mantissa) = decode_f64(*self);
-
-            let exponent_len = if exponent == 0 {
-                // Section 8.5.7.4: there must be at least one octet for exponent encoding
-                // But, if the exponent is zero, it'll be skipped, so we make sure force it to 1
-                Length::ONE
+            let (_negative, exponent, mantissa) = binary_parts(*self);
+            let exponent_len = if i8::try_from(exponent).is_ok() {
+                1u8
             } else {
-                let ebytes = exponent.to_be_bytes();
-                Length::try_from(strip_leading_zeroes(&ebytes).len())?
+                2
             };
-
-            let mantissa_len = if mantissa == 0 {
-                Length::ONE
-            } else {
-                let mbytes = mantissa.to_be_bytes();
-                Length::try_from(strip_leading_zeroes(&mbytes).len())?
-            };
-
-            exponent_len + mantissa_len + Length::ONE
+            let mantissa_len =
+                mantissa.to_be_bytes().len() - (mantissa.leading_zeros() / 8) as usize;
+            Length::ONE + Length::from(exponent_len) + Length::try_from(mantissa_len)?
         }
     }
 
     fn encode_value(&self, writer: &mut impl Writer) -> Result<()> {
-        // Check if special value
-        // Encode zero first, if it's zero
-        // Special value from section 8.5.9 if non zero
-        if self.is_nan()
-            || self.is_infinite()
-            || (self.is_sign_negative() && -self < f64::MIN_POSITIVE)
-            || (self.is_sign_positive() && (*self) < f64::MIN_POSITIVE)
-        {
-            if self.is_sign_positive() && (*self) < f64::MIN_POSITIVE {
-                // Zero
-                return Ok(());
-            } else if self.is_nan() {
-                // Not a number
-                writer.write_byte(0b0100_0010)?;
-            } else if self.is_infinite() {
-                if self.is_sign_negative() {
-                    // Negative infinity
-                    writer.write_byte(0b0100_0001)?;
-                } else {
-                    // Plus infinity
-                    writer.write_byte(0b0100_0000)?;
-                }
+        if *self == 0.0 && self.is_sign_positive() {
+            // Section 8.5.2: plus zero is encoded with no contents octets
+            Ok(())
+        } else if self.is_nan() {
+            // Not a number
+            writer.write_byte(0b0100_0010)
+        } else if self.is_infinite() {
+            if self.is_sign_negative() {
+                // Negative infinity
+                writer.write_byte(0b0100_0001)
             } else {
-                // Minus zero
-                writer.write_byte(0b0100_0011)?;
+                // Plus infinity
+                writer.write_byte(0b0100_0000)
             }
+        } else if *self == 0.0 {
+            // Minus zero
+            writer.write_byte(0b0100_0011)
         } else {
+            let (negative, exponent, mantissa) = binary_parts(*self);
+
             // Always use binary encoding, set bit 8 to 1
             let mut first_byte = 0b1000_0000;
 
-            if self.is_sign_negative() {
+            if negative {
                 // Section 8.5.7.1: set bit 7 to 1 if negative
                 first_byte |= 0b0100_0000;
             }
 
-            // Bits 6 and 5 are set to 0 to specify that binary encoding is used
-            //
-            // NOTE: the scaling factor is only used to align the implicit point of the mantissa.
-            // This is unnecessary in DER because the base is 2, and therefore necessarily aligned.
-            // Therefore, we do not modify the mantissa in anyway after this function call, which
-            // already adds the implicit one of the IEEE 754 representation.
-            let (_sign, exponent, mantissa) = decode_f64(*self);
-
-            // Encode the exponent as two's complement on 16 bits and remove the bias
+            // Bits 6 to 3 are 0: base 2 (section 11.3.1) and scaling factor 0.
+            // Section 8.5.7.4: encode the exponent as a two's complement number in as few octets as
+            // possible. The exponent of a binary64 value is in the range -1074..=971, so it always
+            // fits in two octets.
             let exponent_bytes = exponent.to_be_bytes();
-            let ebytes = strip_leading_zeroes(&exponent_bytes);
-
-            match ebytes.len() {
-                0 | 1 => {}
-                2 => first_byte |= 0b0000_0001,
-                3 => first_byte |= 0b0000_0010,
-                _ => {
-                    // TODO: support multi octet exponent encoding?
-                    return Err(Tag::Real.value_error().into());
-                }
-            }
+            let exponent_bytes = if i8::try_from(exponent).is_ok() {
+                &exponent_bytes[1..]
+            } else {
+                first_byte |= 0b0000_0001;
+                &exponent_bytes[..]
+            };
 
             writer.write_byte(first_byte)?;
+            writer.write(exponent_bytes)?;
 
-            // Encode both bytes or just the last one, handled by encode_bytes directly
-            // Rust already encodes the data as two's complement, so no further processing is needed
-            writer.write(ebytes)?;
-
-            // Now, encode the mantissa as unsigned binary number
-            let mantissa_bytes = mantissa.to_be_bytes();
-            let mbytes = strip_leading_zeroes(&mantissa_bytes);
-            writer.write(mbytes)?;
+            // Section 8.5.7.5: the mantissa is an unsigned binary number
+            writer.write(strip_leading_zeroes(&mantissa.to_be_bytes()))
         }
-
-        Ok(())
     }
 }
 
@@ -238,35 +196,69 @@ pub(crate) fn mnth_bits_to_u8<const M: usize, const N: usize>(bytes: &[u8]) -> u
     ((bit_m as u8) << 1) | bit_n as u8
 }
 
-/// Decode an f64 as its sign, exponent, and mantissa in u64 and in that order, using bit shifts and masks.
-/// Note: this function **removes** the 1023 bias from the exponent and adds the implicit 1
-#[allow(clippy::cast_possible_truncation)]
-pub(crate) fn decode_f64(f: f64) -> (u64, u64, u64) {
+/// Split a finite, non-zero `f64` into `(negative, exponent, mantissa)` such that
+/// `|f| == mantissa * 2^exponent` and `mantissa` is odd, as required by the DER binary encoding
+/// (X.690 section 11.3.1).
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+fn binary_parts(f: f64) -> (bool, i16, u64) {
+    debug_assert!(f.is_finite() && f != 0.0);
+
     let bits = f.to_bits();
-    let sign = bits >> 63;
-    let exponent = (bits >> 52) & 0x7ff;
-    let exponent_bytes_no_bias = (exponent as i16 - 1023).to_be_bytes();
-    let exponent_no_bias = u64::from_be_bytes([
-        0x0,
-        0x0,
-        0x0,
-        0x0,
-        0x0,
-        0x0,
-        exponent_bytes_no_bias[0],
-        exponent_bytes_no_bias[1],
-    ]);
-    let mantissa = bits & 0xfffffffffffff;
-    (sign, exponent_no_bias, mantissa + 1)
+    let biased_exponent = ((bits >> FRACTION_BITS) & 0x7ff) as i32;
+    let fraction = bits & FRACTION_MASK;
+
+    let (mantissa, exponent) = if biased_exponent == 0 {
+        // Subnormal: no implicit leading bit
+        (fraction, MIN_NORMAL_LSB_EXPONENT)
+    } else {
+        (
+            fraction | (1 << FRACTION_BITS),
+            biased_exponent + MIN_NORMAL_LSB_EXPONENT - 1,
+        )
+    };
+
+    // Section 11.3.1: the mantissa must be odd
+    let trailing_zeros = mantissa.trailing_zeros();
+    (
+        f.is_sign_negative(),
+        (exponent + trailing_zeros as i32) as i16,
+        mantissa >> trailing_zeros,
+    )
 }
 
-/// Encode an f64 from its sign, exponent (**without** the 1023 bias), and (mantissa - 1) using bit shifts as received by ASN1
-pub(crate) fn encode_f64(sign: u64, exponent: u64, mantissa: u64) -> f64 {
-    // Add the bias to the exponent
-    let exponent_with_bias =
-        (i16::from_be_bytes([exponent.to_be_bytes()[6], exponent.to_be_bytes()[7]]) + 1023) as u64;
-    let bits = (sign << 63) | (exponent_with_bias << 52) | (mantissa - 1);
-    f64::from_bits(bits)
+/// Convert `(-1)^sign * mantissa * 2^exponent` into an `f64`.
+///
+/// Returns `None` if the value cannot be represented exactly.
+fn binary_to_f64(sign: u64, mantissa: u64, exponent: i32) -> Option<f64> {
+    debug_assert!(mantissa != 0);
+
+    // Normalize to an odd mantissa so the precision check below is exact
+    let trailing_zeros = mantissa.trailing_zeros();
+    let mantissa = mantissa >> trailing_zeros;
+    let exponent = exponent.checked_add(i32::try_from(trailing_zeros).ok()?)?;
+
+    // Number of significant bits in the mantissa, and the exponent of its most significant bit
+    let precision = 64 - mantissa.leading_zeros();
+    let msb_exponent = exponent.checked_add(i32::try_from(precision).ok()? - 1)?;
+
+    let bits = if msb_exponent > 1023 {
+        // Overflow
+        return None;
+    } else if msb_exponent >= -1022 {
+        // Normal: the leading bit becomes implicit
+        if precision > FRACTION_BITS + 1 {
+            return None;
+        }
+        let fraction = (mantissa << (FRACTION_BITS + 1 - precision)) & FRACTION_MASK;
+        let biased_exponent = (msb_exponent + 1023) as u64;
+        (biased_exponent << FRACTION_BITS) | fraction
+    } else {
+        // Subnormal: every bit must be at or above the least significant bit of a binary64
+        let shift = u32::try_from(exponent.checked_sub(MIN_NORMAL_LSB_EXPONENT)?).ok()?;
+        mantissa.checked_shl(shift)?
+    };
+
+    Some(f64::from_bits((sign << 63) | bits))
 }
 
 #[cfg(test)]
@@ -313,7 +305,7 @@ mod tests {
         {
             // rec1value R ::= 0
             let val = 0.0;
-            let expected = &[0x09, 0x0];
+            let expected = &[0x09, 0x00];
             let mut buffer = [0u8; 2];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
@@ -362,10 +354,12 @@ mod tests {
         }
 
         {
-            // rec1value R ::= { mantissa -1, base 2, exponent 1 }
+            // rec1value R ::= { mantissa -4503599627370497, base 2, exponent -52 }
             let val = -1.0000000000000002;
-            let expected = &[0x09, 0x03, 0xc0, 0x00, 0x02];
-            let mut buffer = [0u8; 5];
+            let expected = &[
+                0x09, 0x09, 0xc0, 0xcc, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+            ];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -383,7 +377,7 @@ mod tests {
             // NOTE: f64::MIN_EXP == -1021 so the exponent decoded by ASN.1 is what we expect
             let val = f64::MIN_POSITIVE;
             let expected = &[0x09, 0x04, 0x81, 0xfc, 0x02, 0x01];
-            let mut buffer = [0u8; 7];
+            let mut buffer = [0u8; 6];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -398,9 +392,12 @@ mod tests {
 
         {
             // rec4value R ::= { mantissa 1, base 2, exponent 3 }
+            // rec1value R ::= { mantissa 4503599627370503, base 2, exponent -52 }
             let val = 1.0000000000000016;
-            let expected = &[0x09, 0x03, 0x80, 0x00, 0x08];
-            let mut buffer = [0u8; 5];
+            let expected = &[
+                0x09, 0x09, 0x80, 0xcc, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07,
+            ];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -415,11 +412,10 @@ mod tests {
 
         {
             // rec5value R ::= { mantissa 4222124650659841, base 2, exponent 4 }
+            // rec1value R ::= { mantissa 31, base 2, exponent 0 }
             let val = 31.0;
-            let expected = &[
-                0x9, 0x9, 0x80, 0x04, 0x0f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
-            ];
-            let mut buffer = [0u8; 11];
+            let expected = &[0x09, 0x03, 0x80, 0x00, 0x1f];
+            let mut buffer = [0u8; 5];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -436,9 +432,10 @@ mod tests {
     #[test]
     fn encdec_irrationals() {
         {
+            // rec1value R ::= { mantissa 884279719003555, base 2, exponent -48 }
             let val = core::f64::consts::PI;
             let expected = &[
-                0x09, 0x09, 0x80, 0x01, 0x09, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x19,
+                0x09, 0x09, 0x80, 0xd0, 0x03, 0x24, 0x3f, 0x6a, 0x88, 0x85, 0xa3,
             ];
             let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
@@ -454,11 +451,12 @@ mod tests {
         }
 
         {
+            // rec1value R ::= { mantissa 6121026514868073, base 2, exponent -51 }
             let val = core::f64::consts::E;
             let expected = &[
-                0x09, 0x09, 0x80, 0x01, 0x05, 0xbf, 0x0a, 0x8b, 0x14, 0x57, 0x6a,
+                0x09, 0x09, 0x80, 0xcd, 0x15, 0xbf, 0x0a, 0x8b, 0x14, 0x57, 0x69,
             ];
-            let mut buffer = [0u8; 12];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -471,11 +469,12 @@ mod tests {
             );
         }
         {
+            // rec1value R ::= { mantissa 6243314768165359, base 2, exponent -53 }
             let val = core::f64::consts::LN_2;
             let expected = &[
-                0x09, 0x0a, 0x81, 0xff, 0xff, 0x6, 0x2e, 0x42, 0xfe, 0xfa, 0x39, 0xf0,
+                0x09, 0x09, 0x80, 0xcb, 0x16, 0x2e, 0x42, 0xfe, 0xfa, 0x39, 0xef,
             ];
-            let mut buffer = [0u8; 12];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -493,10 +492,10 @@ mod tests {
     fn encdec_reasonable_f64() {
         // Tests the encoding and decoding of reals with some arbitrary numbers
         {
-            // rec1value R ::= { mantissa 2414341043715239, base 2, exponent 21 }
+            // rec1value R ::= { mantissa 3458970335542867, base 2, exponent -30 }
             let val = 3221417.1584163485;
             let expected = &[
-                0x9, 0x9, 0x80, 0x15, 0x8, 0x93, 0xd4, 0x94, 0x46, 0xfc, 0xa7,
+                0x09, 0x09, 0x80, 0xe2, 0x0c, 0x49, 0xea, 0x4a, 0x23, 0x7e, 0x53,
             ];
             let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
@@ -512,12 +511,12 @@ mod tests {
         }
 
         {
-            // rec1value R ::= { mantissa 2671155248072715, base 2, exponent 23 }
+            // rec1value R ::= { mantissa 3587377437721605, base 2, exponent -28 }
             let val = 13364022.365665454;
             let expected = &[
-                0x09, 0x09, 0x80, 0x17, 0x09, 0x7d, 0x66, 0xcb, 0xb3, 0x88, 0x0b,
+                0x09, 0x09, 0x80, 0xe4, 0x0c, 0xbe, 0xb3, 0x65, 0xd9, 0xc4, 0x05,
             ];
-            let mut buffer = [0u8; 12];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -531,12 +530,12 @@ mod tests {
         }
 
         {
-            // rec1value R ::= { mantissa -4386812962460287, base 2, exponent 14 }
+            // rec1value R ::= { mantissa -4445206294915391, base 2, exponent -37 }
             let val = -32343.132588105735;
             let expected = &[
-                0x09, 0x09, 0xc0, 0x0e, 0x0f, 0x95, 0xc8, 0x7c, 0x52, 0xd2, 0x7f,
+                0x09, 0x09, 0xc0, 0xdb, 0x0f, 0xca, 0xe4, 0x3e, 0x29, 0x69, 0x3f,
             ];
-            let mut buffer = [0u8; 12];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -550,11 +549,12 @@ mod tests {
         }
 
         {
+            // rec1value R ::= { mantissa -7445031482611017, base 2, exponent -38 }
             let val = -27084.866751869475;
             let expected = &[
-                0x09, 0x09, 0xc0, 0x0e, 0x0a, 0x73, 0x37, 0x78, 0xdc, 0xd5, 0x4a,
+                0x09, 0x09, 0xc0, 0xda, 0x1a, 0x73, 0x37, 0x78, 0xdc, 0xd5, 0x49,
             ];
-            let mut buffer = [0u8; 12];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -568,12 +568,12 @@ mod tests {
         }
 
         {
-            // rec1value R ::= { mantissa -4372913134428149, base 2, exponent 7 }
+            // rec1value R ::= { mantissa -2219128190449661, base 2, exponent -43 }
             let val = -252.28566647111404;
             let expected = &[
-                0x09, 0x09, 0xc0, 0x07, 0x0f, 0x89, 0x24, 0x2e, 0x02, 0xdf, 0xf5,
+                0x09, 0x09, 0xc0, 0xd5, 0x07, 0xe2, 0x49, 0x0b, 0x80, 0xb7, 0xfd,
             ];
-            let mut buffer = [0u8; 12];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -587,11 +587,12 @@ mod tests {
         }
 
         {
+            // rec1value R ::= { mantissa -8106315855878545, base 2, exponent -49 }
             let val = -14.399709612928548;
             let expected = &[
-                0x09, 0x09, 0xc0, 0x03, 0x0c, 0xcc, 0xa6, 0xbd, 0x06, 0xd9, 0x92,
+                0x09, 0x09, 0xc0, 0xcf, 0x1c, 0xcc, 0xa6, 0xbd, 0x06, 0xd9, 0x91,
             ];
-            let mut buffer = [0u8; 12];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -605,11 +606,12 @@ mod tests {
         }
 
         {
+            // rec1value R ::= { mantissa -1502503564929935, base 2, exponent -54 }
             let val = -0.08340570261832964;
             let expected = &[
-                0x09, 0x0a, 0xc1, 0xff, 0xfc, 0x05, 0x5a, 0x13, 0x7d, 0x0b, 0xae, 0x3d,
+                0x09, 0x09, 0xc0, 0xca, 0x05, 0x56, 0x84, 0xdf, 0x42, 0xeb, 0x8f,
             ];
-            let mut buffer = [0u8; 12];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -623,11 +625,12 @@ mod tests {
         }
 
         {
+            // rec1value R ::= { mantissa 3094737929348681, base 2, exponent -59 }
             let val = 0.00536851453803701;
             let expected = &[
-                0x09, 0x0a, 0x81, 0xff, 0xf8, 0x05, 0xfd, 0x4b, 0xa5, 0xe7, 0x4c, 0x93,
+                0x09, 0x09, 0x80, 0xc5, 0x0a, 0xfe, 0xa5, 0xd2, 0xf3, 0xa6, 0x49,
             ];
-            let mut buffer = [0u8; 12];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -641,11 +644,12 @@ mod tests {
         }
 
         {
+            // rec1value R ::= { mantissa 1041861167490663, base 2, exponent -61 }
             let val = 0.00045183525648866433;
             let expected = &[
-                0x09, 0x0a, 0x81, 0xff, 0xf4, 0x0d, 0x9c, 0x89, 0xa6, 0x59, 0x33, 0x39,
+                0x09, 0x09, 0x80, 0xc3, 0x03, 0xb3, 0x91, 0x34, 0xcb, 0x26, 0x67,
             ];
-            let mut buffer = [0u8; 12];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -659,11 +663,12 @@ mod tests {
         }
 
         {
+            // rec1value R ::= { mantissa 4998195777459323, base 2, exponent -67 }
             let val = 0.000033869092002682955;
             let expected = &[
-                0x09, 0x0a, 0x81, 0xff, 0xf1, 0x01, 0xc1, 0xd5, 0x23, 0xd5, 0x54, 0x7c,
+                0x09, 0x09, 0x80, 0xbd, 0x11, 0xc1, 0xd5, 0x23, 0xd5, 0x54, 0x7b,
             ];
-            let mut buffer = [0u8; 12];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -677,11 +682,12 @@ mod tests {
         }
 
         {
+            // rec1value R ::= { mantissa 5558646129058389, base 2, exponent -72 }
             let val = 0.0000011770891033600088;
             let expected = &[
-                0x09, 0x0a, 0x81, 0xff, 0xec, 0x03, 0xbf, 0x8f, 0x27, 0xf4, 0x62, 0x56,
+                0x09, 0x09, 0x80, 0xb8, 0x13, 0xbf, 0x8f, 0x27, 0xf4, 0x62, 0x55,
             ];
-            let mut buffer = [0u8; 12];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -695,11 +701,12 @@ mod tests {
         }
 
         {
+            // rec1value R ::= { mantissa 4193094257302635, base 2, exponent -76 }
             let val = 0.00000005549514041997082;
             let expected = &[
-                0x09, 0x0a, 0x81, 0xff, 0xe7, 0x0d, 0xcb, 0x31, 0xab, 0x6e, 0xb8, 0xd7,
+                0x09, 0x09, 0x80, 0xb4, 0x0e, 0xe5, 0x98, 0xd5, 0xb7, 0x5c, 0x6b,
             ];
-            let mut buffer = [0u8; 12];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -713,11 +720,12 @@ mod tests {
         }
 
         {
+            // rec1value R ::= { mantissa 3072374882271119, base 2, exponent -81 }
             let val = 0.0000000012707044685547803;
             let expected = &[
-                0x09, 0x0a, 0x81, 0xff, 0xe2, 0x05, 0xd4, 0x9e, 0x0a, 0xf2, 0xff, 0x1f,
+                0x09, 0x09, 0x80, 0xaf, 0x0a, 0xea, 0x4f, 0x05, 0x79, 0x7f, 0x8f,
             ];
-            let mut buffer = [0u8; 12];
+            let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
             assert_eq!(
                 expected, encoded,
@@ -731,9 +739,10 @@ mod tests {
         }
 
         {
+            // rec1value R ::= { mantissa 4595251806727861, base 2, exponent -87 }
             let val = 0.00000000002969611878378562;
             let expected = &[
-                0x09, 0x09, 0x81, 0xff, 0xdd, 0x53, 0x5b, 0x6f, 0x97, 0xee, 0xb6,
+                0x09, 0x09, 0x80, 0xa9, 0x10, 0x53, 0x5b, 0x6f, 0x97, 0xee, 0xb5,
             ];
             let mut buffer = [0u8; 11];
             let encoded = val.encode_to_slice(&mut buffer).unwrap();
@@ -755,33 +764,6 @@ mod tests {
     }
 
     #[test]
-    fn encdec_f64() {
-        use super::{decode_f64, encode_f64};
-        // Test that the extraction and recreation works
-        for val in [
-            1.0,
-            0.1,
-            -0.1,
-            -1.0,
-            0.0,
-            f64::MIN_POSITIVE,
-            f64::MAX,
-            f64::MIN,
-            core::f64::consts::PI,
-            -core::f64::consts::PI,
-            951.2357864,
-            -951.2357864,
-        ] {
-            let (s, e, m) = decode_f64(val);
-            let val2 = encode_f64(s, e, m);
-            assert!(
-                (val - val2).abs() < f64::EPSILON,
-                "fail - want {val}\tgot {val2}"
-            );
-        }
-    }
-
-    #[test]
     fn validation_cases() {
         // Caveat: these test cases are validated on the ASN.1 playground: https://asn1.io/asn1playground/ .
         // The test case consists in inputting the bytes in the "decode" field and checking that the decoded
@@ -789,8 +771,8 @@ mod tests {
         // This tool encodes _all_ values that are non-zero in the ISO 6093 NR3 representation.
         // This does not seem to perfectly adhere to the ITU specifications, Special Cases section.
         // The implementation of this crate correctly supports decoding such values. It will, however,
-        // systematically encode REALs in their base 2 form, with a scaling factor where needed to
-        // ensure that the mantissa is either odd or zero (as per section 11.3.1).
+        // systematically encode REALs in their base 2 form, with a scaling factor of zero and an
+        // odd mantissa (as per section 11.3.1).
 
         // Positive trivial numbers
         {
@@ -920,8 +902,6 @@ mod tests {
         // A zero mantissa, with no octets or a zero octet: zero has no contents octets.
         assert!(f64::from_der(&[0x09, 0x02, 0x80, 0x00]).is_err());
         assert!(f64::from_der(&[0x09, 0x03, 0x80, 0x00, 0x00]).is_err());
-        // A mantissa that the scaling factor (F = 1) shifts to zero.
-        assert!(f64::from_der(&[0x09, 0x0a, 0x84, 0x00, 0x80, 0, 0, 0, 0, 0, 0, 0]).is_err());
         // Exponents outside the range of an IEEE-754 double.
         assert!(f64::from_der(&[0x09, 0x04, 0x81, 0x7f, 0xff, 0x01]).is_err());
         assert!(f64::from_der(&[0x09, 0x04, 0x81, 0x04, 0x00, 0x01]).is_err());
@@ -944,5 +924,51 @@ mod tests {
         // Two content octets in the two-octet exponent form:
         // reading `bytes[2]` is out of bounds.
         assert!(f64::from_der(&[0x09, 0x02, 0x81, 0x00]).is_err());
+    }
+
+    #[test]
+    fn decode_binary_encoding_value() {
+        // X.690 section 8.5.7: the value is `S * N * 2^F * 2^E`, where the exponent `E` is a two's
+        // complement number. Encodings produced by another ASN.1 implementation (pyasn1).
+        for (expected, encoded) in [
+            (1.5, &[0x09, 0x03, 0x80, 0xff, 0x03][..]),
+            (0.75, &[0x09, 0x03, 0x80, 0xfe, 0x03]),
+            (0.5, &[0x09, 0x03, 0x80, 0xff, 0x01]),
+            (3.0, &[0x09, 0x03, 0x80, 0x00, 0x03]),
+            (10.0, &[0x09, 0x03, 0x80, 0x01, 0x05]),
+            (-2.5, &[0x09, 0x03, 0xc0, 0xff, 0x05]),
+            (2f64.powi(200), &[0x09, 0x04, 0x81, 0x00, 0xc8, 0x01]),
+            (2f64.powi(-200), &[0x09, 0x04, 0x81, 0xff, 0x38, 0x01]),
+            // Scaling factor F = 1
+            (6.0, &[0x09, 0x03, 0x84, 0x00, 0x03]),
+            // Even mantissa
+            (12.0, &[0x09, 0x03, 0x80, 0x00, 0x0c]),
+        ] {
+            assert_eq!(f64::from_der(encoded).unwrap(), expected, "{encoded:x?}");
+        }
+
+        // Values which cannot be represented exactly as an `f64` are rejected
+        // 2^-1075
+        assert!(f64::from_der(&[0x09, 0x04, 0x81, 0xfb, 0xcd, 0x01]).is_err());
+        // 2^54 + 1: 55 significant bits
+        assert!(f64::from_der(&[0x09, 0x09, 0x80, 0x00, 0x40, 0, 0, 0, 0, 0, 0x01]).is_err());
+    }
+
+    #[test]
+    fn encdec_subnormal_values() {
+        for (val, expected) in [
+            (5e-324, &[0x09, 0x04, 0x81, 0xfb, 0xce, 0x01][..]),
+            (
+                -1e-310,
+                &[
+                    0x09, 0x09, 0xc1, 0xfb, 0xce, 0x12, 0x68, 0x8b, 0x70, 0xe6, 0x2b,
+                ],
+            ),
+        ] {
+            let mut buffer = [0u8; 11];
+            let encoded = val.encode_to_slice(&mut buffer).unwrap();
+            assert_eq!(encoded, expected, "{val}");
+            assert_eq!(f64::from_der(encoded).unwrap(), val);
+        }
     }
 }
