@@ -101,44 +101,52 @@ pub(crate) fn read_eoc<'a>(reader: &mut impl Reader<'a>) -> crate::Result<()> {
 /// Read a constructed value into a [`Vec`], removing intermediate headers and assembling the result
 /// into a single contiguous bytestring.
 ///
-/// The end-of-content marker is not handled by this function. Instead, it's expected for this to
-/// be called with a nested reader which ends immediately before the EOC.
+/// Supports both definite-length and indefinite-length constructed encodings (including nested
+/// constructed segments up to [`MAX_NESTING_DEPTH`]) as permitted by ITU-T X.690 Section 8.7.3.
+///
+/// The outer end-of-content marker (if any) is not handled by this function. Instead, it's
+/// expected for this to be called with a nested reader bounded by the outer element's contents.
 #[cfg(feature = "alloc")]
 pub(crate) fn read_constructed_vec<'r, R: Reader<'r>>(
     reader: &mut R,
     length: Length,
     inner_tag: Tag,
 ) -> crate::Result<Vec<u8>> {
-    if !length.is_indefinite() {
-        return Err(reader.error(ErrorKind::IndefiniteLength));
-    }
-
     let mut bytes = Vec::with_capacity(length.try_into()?);
-    let mut offset = 0;
+    read_constructed_vec_depth(reader, inner_tag, &mut bytes, 1)?;
+    Ok(bytes)
+}
 
+#[cfg(feature = "alloc")]
+fn read_constructed_vec_depth<'r, R: Reader<'r>>(
+    reader: &mut R,
+    inner_tag: Tag,
+    bytes: &mut Vec<u8>,
+    depth: usize,
+) -> crate::Result<()> {
     while !reader.is_finished() {
         let h = Header::decode(reader)?;
         h.tag().assert_eq(inner_tag)?;
 
-        // This constructed string is ‘recursively constructed’
-        // as one of its segments is itself encoded with
-        // constructed, indefinite-length method.
-        // This is currently chosen to be unsupported.
-        //
-        // See discussion:
-        //   - https://github.com/RustCrypto/formats/issues/779#issuecomment-3049589340
-        if h.length().is_indefinite() {
-            return Err(reader.error(ErrorKind::IndefiniteLength));
+        if h.is_constructed() {
+            if depth >= MAX_NESTING_DEPTH {
+                return Err(reader.error(ErrorKind::NestingDepth));
+            }
+            crate::reader::read_value(reader, h, |nested, _| {
+                read_constructed_vec_depth(nested, inner_tag, bytes, depth.saturating_add(1))
+            })?;
+        } else {
+            let l = usize::try_from(h.length())?;
+            let offset = bytes.len();
+            let new_len = offset
+                .checked_add(l)
+                .ok_or_else(|| reader.error(ErrorKind::Overflow))?;
+            bytes.resize(new_len, 0);
+            reader.read_into(&mut bytes[offset..new_len])?;
         }
-
-        // Add enough zeroes into the `Vec` to store the chunk
-        let l = usize::try_from(h.length())?;
-        bytes.extend(core::iter::repeat_n(0, l));
-        reader.read_into(&mut bytes[offset..(offset + l)])?;
-        offset += l;
     }
 
-    Ok(bytes)
+    Ok(())
 }
 
 #[cfg(test)]

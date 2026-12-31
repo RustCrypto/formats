@@ -162,17 +162,11 @@ pub(crate) mod allocating {
         ) -> Result<Self> {
             #[cfg(feature = "ber")]
             if header.is_constructed() {
-                if header.length().is_indefinite() && reader.encoding_rules().is_ber() {
-                    // Reassemble indefinite length string types
+                if reader.encoding_rules().is_ber() && inner_tag == Tag::OctetString {
+                    // X.690 Section 8.7.3: reassemble constructed OCTET STRING segments
+                    // (both definite-length and indefinite-length, including nested segments).
                     return Self::new(read_constructed_vec(reader, header.length(), inner_tag)?);
                 } else {
-                    // NOTE:
-                    // constructed strings with definite length unsupported
-                    // See discussion
-                    //   - https://github.com/RustCrypto/formats/issues/779#issuecomment-3049869721
-                    //
-                    // NOTE: this repositions the error to be at the end of the header
-                    // rather than at the beginning of the value
                     return Err(Error::new(
                         ErrorKind::Noncanonical { tag: header.tag() },
                         reader.position().saturating_sub(Length::ONE),
