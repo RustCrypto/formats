@@ -970,3 +970,42 @@ fn test_create_password_recipient_info() {
         )
     };
 }
+
+#[test]
+fn test_build_signed_data_without_signed_attributes() {
+    let payload = b"direct detached content";
+    let econtent = EncapsulatedContentInfo {
+        econtent_type: const_oid::db::rfc5911::ID_DATA,
+        econtent: None,
+    };
+    let digest_alg = AlgorithmIdentifierOwned {
+        oid: const_oid::db::rfc5912::ID_SHA_256,
+        parameters: None,
+    };
+    let signer = ecdsa_signer();
+    let si_builder = SignerInfoBuilder::new_without_signed_attributes(
+        signer_identifier(1),
+        digest_alg.clone(),
+        &econtent,
+        Some(payload),
+    )
+    .expect("SignerInfoBuilder::new_without_signed_attributes failed");
+
+    let ci = SignedDataBuilder::new(&econtent)
+        .add_digest_algorithm(digest_alg)
+        .unwrap()
+        .add_signer_info::<_, p256::ecdsa::DerSignature>(si_builder, &signer)
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let der_bytes = ci.to_der().unwrap();
+    let ci_decoded = ContentInfo::from_der(&der_bytes).unwrap();
+    let sd = ci_decoded.content.decode_as::<SignedData>().unwrap();
+    assert_eq!(sd.signer_infos.0.len(), 1);
+    let si = sd.signer_infos.0.get(0).unwrap();
+    assert!(si.signed_attrs.is_none());
+
+    let sig = p256::ecdsa::DerSignature::from_bytes(si.signature.as_bytes()).unwrap();
+    signer.verifying_key().verify(payload, &sig).unwrap();
+}
