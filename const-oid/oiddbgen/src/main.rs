@@ -1,4 +1,5 @@
 use oiddbgen::{Asn1Parser, LdapParser, Root};
+use regex::Regex;
 
 // Update this database by downloading the CSV file here:
 // https://www.iana.org/assignments/ldap-parameters/ldap-parameters.xhtml#ldap-parameters-3
@@ -46,7 +47,6 @@ const MDS: &[(&str, &str)] = &[
     ("bake", include_str!("../stb/bake.asn")),
     // created from: https://oidref.com/1.3.6.1.4.1.311
     ("microsoft", include_str!("../microsoft.asn")),
-
     // loaded from https://web.mit.edu/kerberos/krb5-oids/krb5-oids.asn
     ("kerberosv5", include_str!("../krb5-oids.asn")),
 ];
@@ -58,6 +58,11 @@ const BASES: &[(&str, &str)] = &[
 ];
 const NO_BASES: &[(&str, &str)] = &[("", "")];
 
+fn parse_rfc(body: &str) -> Asn1Parser {
+    let page_break = Regex::new(r"(?m)^.*\[Page [0-9]+\]\r?\n\f\r?\nRFC +[0-9]+.*$").unwrap();
+    Asn1Parser::new(&page_break.replace_all(body, ""), BASES)
+}
+
 fn main() {
     let mut root = Root::default();
 
@@ -66,7 +71,7 @@ fn main() {
     }
 
     for (spec, body) in RFCS {
-        for (name, obid) in Asn1Parser::new(body, BASES).iter() {
+        for (name, obid) in parse_rfc(body).iter() {
             root.add(spec, &name, &obid);
         }
     }
@@ -78,4 +83,16 @@ fn main() {
     }
 
     println!("{}", root.module());
+}
+
+#[test]
+fn resolves_oids_across_page_breaks() {
+    let rfc = parse_rfc(include_str!("../rfc5912.txt"));
+
+    for (name, oid) in [
+        ("secp192r1", "1.2.840.10045.3.1.1"),
+        ("ecdsa-with-SHA1", "1.2.840.10045.4.1"),
+    ] {
+        assert_eq!(rfc.resolve(name).as_deref(), Some(oid), "{name}");
+    }
 }

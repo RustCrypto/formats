@@ -2127,8 +2127,12 @@ pub mod rfc5912 {
         crate::ObjectIdentifier::new_unwrap("1.2.840.10040.4.3");
     pub const ID_EC_PUBLIC_KEY: crate::ObjectIdentifier =
         crate::ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
+    pub const SECP_192_R_1: crate::ObjectIdentifier =
+        crate::ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.1");
     pub const SECP_256_R_1: crate::ObjectIdentifier =
         crate::ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
+    pub const ECDSA_WITH_SHA_1: crate::ObjectIdentifier =
+        crate::ObjectIdentifier::new_unwrap("1.2.840.10045.4.1");
     pub const ECDSA_WITH_SHA_224: crate::ObjectIdentifier =
         crate::ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.1");
     pub const ECDSA_WITH_SHA_256: crate::ObjectIdentifier =
@@ -4894,7 +4898,9 @@ pub const DB: super::Database<'static> = super::Database(&[
     (&rfc5912::ID_DSA, "id-dsa"),
     (&rfc5912::DSA_WITH_SHA_1, "dsa-with-sha1"),
     (&rfc5912::ID_EC_PUBLIC_KEY, "id-ecPublicKey"),
+    (&rfc5912::SECP_192_R_1, "secp192r1"),
     (&rfc5912::SECP_256_R_1, "secp256r1"),
+    (&rfc5912::ECDSA_WITH_SHA_1, "ecdsa-with-SHA1"),
     (&rfc5912::ECDSA_WITH_SHA_224, "ecdsa-with-SHA224"),
     (&rfc5912::ECDSA_WITH_SHA_256, "ecdsa-with-SHA256"),
     (&rfc5912::ECDSA_WITH_SHA_384, "ecdsa-with-SHA384"),

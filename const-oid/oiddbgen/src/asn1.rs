@@ -106,18 +106,19 @@ impl Asn1Parser {
 }
 
 #[test]
-fn test() {
-    let asn1 = super::Asn1Parser::new(
+fn iter_includes_parent_oids() {
+    let asn1 = Asn1Parser::new(
         r"
-            foo OBJECT IDENTIFIER ::= { bar(1) baz(2) 3 }
-            bat OBJECT IDENTIFIER ::= { foo qux(4) 5 }
-            quz OBJECT IDENTIFIER ::= { bat 6 }
+            root OBJECT IDENTIFIER ::= { iso(1) member-body(2) 3 }
+            branch OBJECT IDENTIFIER ::= { root sub(4) 5 }
+            leaf OBJECT IDENTIFIER ::= { branch 6 }
         ",
+        &[],
     );
 
-    let answer = ("quz".to_string(), "1.2.3.4.5.6".to_string());
-
-    let mut iter = asn1.iter();
-    assert_eq!(Some(answer), iter.next());
-    assert_eq!(None, iter.next());
+    let oids: BTreeMap<_, _> = asn1.iter().collect();
+    assert_eq!(oids.len(), 3);
+    assert_eq!(oids["root"], "1.2.3");
+    assert_eq!(oids["branch"], "1.2.3.4.5");
+    assert_eq!(oids["leaf"], "1.2.3.4.5.6");
 }
