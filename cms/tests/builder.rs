@@ -6,7 +6,7 @@ use cipher::{BlockModeDecrypt, BlockModeEncrypt, BlockSizeUser, Iv, IvSizeUser, 
 use cms::builder::{
     ContentEncryptionAlgorithm, EnvelopedDataBuilder, KeyEncryptionInfo,
     KeyTransRecipientInfoBuilder, PasswordRecipientInfoBuilder, PwriEncryptor, SignedDataBuilder,
-    SignerInfoBuilder, create_signing_time_attribute,
+    SignerInfoBuilder, create_message_digest_attribute, create_signing_time_attribute,
 };
 use cms::cert::{CertificateChoices, IssuerAndSerialNumber};
 use cms::content_info::ContentInfo;
@@ -24,7 +24,7 @@ use pkcs5::pbes2::Pbkdf2Params;
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::rand_core::CryptoRng;
 use rsa::{Pkcs1v15Encrypt, pkcs1v15, pss};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use signature::Verifier;
 use spki::AlgorithmIdentifierOwned;
 use x509_cert::attr::{Attribute, AttributeValue};
@@ -969,4 +969,61 @@ fn test_create_password_recipient_info() {
             "Arbitrary unencrypted content".as_bytes()
         )
     };
+}
+
+#[test]
+fn test_message_digest_attribute_is_not_duplicated() {
+    let content = EncapsulatedContentInfo {
+        econtent_type: const_oid::db::rfc5911::ID_DATA,
+        econtent: Some(Any::new(Tag::OctetString, b"content".as_slice()).unwrap()),
+    };
+    let digest_algorithm = AlgorithmIdentifierOwned {
+        oid: const_oid::db::rfc5912::ID_SHA_256,
+        parameters: None,
+    };
+    let digest = Sha256::digest(b"content");
+
+    let build = |attributes: Vec<Attribute>| {
+        let mut signer_info_builder = SignerInfoBuilder::new(
+            signer_identifier(1),
+            digest_algorithm.clone(),
+            &content,
+            None,
+        )
+        .unwrap();
+        for attribute in attributes {
+            signer_info_builder.add_signed_attribute(attribute).unwrap();
+        }
+        SignedDataBuilder::new(&content)
+            .add_signer_info::<pkcs1v15::SigningKey<Sha256>, pkcs1v15::Signature>(
+                signer_info_builder,
+                &rsa_pkcs1v15_signer(),
+            )?
+            .build()
+    };
+
+    // A matching attribute supplied by the caller is used as is
+    let matching = create_message_digest_attribute(&digest).unwrap();
+    let content_info = build(vec![matching.clone()]).unwrap();
+    let signed_data = content_info.content.decode_as::<SignedData>().unwrap();
+    let signer_info = signed_data.signer_infos.0.get(0).unwrap();
+    let message_digests: Vec<_> = signer_info
+        .signed_attrs
+        .as_ref()
+        .unwrap()
+        .iter()
+        .filter(|attr| attr.oid == const_oid::db::rfc5911::ID_MESSAGE_DIGEST)
+        .collect();
+    assert_eq!(message_digests, [&matching]);
+
+    // A different digest, more than one attribute or a wrong value type is rejected
+    let other = create_message_digest_attribute(&[0; 32]).unwrap();
+    assert!(build(vec![other.clone()]).is_err());
+    assert!(build(vec![matching.clone(), matching.clone()]).is_err());
+    assert!(build(vec![matching.clone(), other]).is_err());
+
+    let mut wrong_type = matching;
+    wrong_type.values =
+        SetOfVec::try_from(vec![Any::new(Tag::Utf8String, digest.as_slice()).unwrap()]).unwrap();
+    assert!(build(vec![wrong_type]).is_err());
 }
