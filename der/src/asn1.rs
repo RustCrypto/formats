@@ -32,6 +32,7 @@ mod teletex_string;
 mod utc_time;
 mod utf8_string;
 mod videotex_string;
+mod visible_string;
 
 pub use self::{
     any::AnyRef,
@@ -52,6 +53,7 @@ pub use self::{
     utc_time::UtcTime,
     utf8_string::Utf8StringRef,
     videotex_string::VideotexStringRef,
+    visible_string::VisibleStringRef,
 };
 
 #[cfg(feature = "alloc")]
@@ -65,6 +67,7 @@ pub use self::{
     printable_string::PrintableString,
     set_of::SetOfVec,
     teletex_string::TeletexString,
+    visible_string::VisibleString,
 };
 
 #[cfg(feature = "heapless")]
