@@ -41,6 +41,8 @@ pub struct SignerInfoBuilder<'s, P: Profile = Rfc5280> {
     unsigned_attributes: Option<Vec<Attribute>>,
     encapsulated_content_info: &'s EncapsulatedContentInfo,
     external_message_digest: Option<&'s [u8]>,
+    omit_signed_attributes: bool,
+    external_content: Option<&'s [u8]>,
 }
 
 impl<'s, P: Profile> SignerInfoBuilder<'s, P> {
@@ -62,6 +64,33 @@ impl<'s, P: Profile> SignerInfoBuilder<'s, P> {
             unsigned_attributes: None,
             encapsulated_content_info,
             external_message_digest,
+            omit_signed_attributes: false,
+            external_content: None,
+        })
+    }
+
+    /// Create a `SignerInfoBuilder` that omits `signedAttrs` and signs the content directly
+    /// per [RFC 5652 Section 5.4].
+    ///
+    /// For detached signatures (`encapsulated_content_info.econtent.is_none()`), pass the raw
+    /// external content slice in `external_content`.
+    ///
+    /// [RFC 5652 Section 5.4]: https://www.rfc-editor.org/info/rfc5652#section-5.4
+    pub fn new_without_signed_attributes(
+        sid: SignerIdentifier<P>,
+        digest_algorithm: AlgorithmIdentifierOwned,
+        encapsulated_content_info: &'s EncapsulatedContentInfo,
+        external_content: Option<&'s [u8]>,
+    ) -> Result<Self> {
+        Ok(SignerInfoBuilder {
+            sid,
+            digest_algorithm,
+            signed_attributes: None,
+            unsigned_attributes: None,
+            encapsulated_content_info,
+            external_message_digest: None,
+            omit_signed_attributes: true,
+            external_content,
         })
     }
 
@@ -112,6 +141,18 @@ impl<P: Profile> Builder for SignerInfoBuilder<'_, P> {
         S: Keypair + DynSignatureAlgorithmIdentifier,
         S::VerifyingKey: EncodePublicKey,
     {
+        if self.omit_signed_attributes {
+            let content = match (
+                self.external_content,
+                &self.encapsulated_content_info.econtent,
+            ) {
+                (Some(ext), None) => ext,
+                (None, Some(ec)) => ec.value(),
+                _ => return Err(der::Error::from(ErrorKind::Failed).into()),
+            };
+            return Ok(content.to_vec());
+        }
+
         let message_digest = match self.external_message_digest {
             Some(external_content_digest) => {
                 if self.encapsulated_content_info.econtent.is_some() {
@@ -503,21 +544,23 @@ impl<'s, P: Profile> SignedDataBuilder<'s, P> {
     /// This method returns a `ContentInfo` of type `signedData`.
     pub fn build(&mut self) -> Result<ContentInfo> {
         let digest_algorithms =
-            DigestAlgorithmIdentifiers::try_from(self.digest_algorithms.to_owned()).unwrap();
+            DigestAlgorithmIdentifiers::try_from(self.digest_algorithms.to_owned())?;
 
         let encap_content_info = self.encapsulated_content_info.clone();
 
         let certificates = self
             .certificates
             .as_mut()
-            .map(|certificates| CertificateSet::try_from(certificates.to_owned()).unwrap());
+            .map(|certificates| CertificateSet::try_from(certificates.to_owned()))
+            .transpose()?;
 
         let crls = self
             .crls
             .as_mut()
-            .map(|crls| RevocationInfoChoices::try_from(crls.to_owned()).unwrap());
+            .map(|crls| RevocationInfoChoices::try_from(crls.to_owned()))
+            .transpose()?;
 
-        let signer_infos = SignerInfos::try_from(self.signer_infos.clone()).unwrap();
+        let signer_infos = SignerInfos::try_from(self.signer_infos.clone())?;
 
         let signed_data = SignedData {
             version: self.calculate_version(),
