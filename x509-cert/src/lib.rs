@@ -26,6 +26,9 @@ extern crate std;
 #[macro_use]
 mod macros;
 
+#[cfg(feature = "signature-digest")]
+mod algorithm;
+
 pub mod anchor;
 pub mod attr;
 pub mod certificate;
@@ -39,6 +42,8 @@ pub mod time;
 #[cfg(feature = "builder")]
 pub mod builder;
 
+#[cfg(feature = "signature-digest")]
+pub use algorithm::signature_digest_oid;
 pub use certificate::{Certificate, PkiPath, TbsCertificate, Version};
 pub use der;
 pub use spki;

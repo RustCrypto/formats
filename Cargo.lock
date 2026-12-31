@@ -1860,6 +1860,7 @@ dependencies = [
  "ecdsa",
  "hex-literal",
  "p256",
+ "pkcs1",
  "rand 0.10.5",
  "rsa",
  "rstest",

@@ -18,11 +18,12 @@ rust-version = "1.87"
 [dependencies]
 const-oid = { version = "0.10", features = ["db"] }
 der = { version = "0.8", features = ["alloc", "derive", "flagset", "oid"] }
-spki = { version = "0.8", features = ["alloc"] }
+spki = { version = "0.8.1", features = ["alloc"] }
 
 # optional dependencies
 arbitrary = { version = "1.4", features = ["derive"], optional = true }
 digest = { version = "0.11", optional = true, default-features = false }
+pkcs1 = { version = "0.8", optional = true }
 sha1 = { version = "0.11", default-features = false, optional = true }
 signature = { version = "3", features = ["rand_core"], optional = true }
 tls_codec = { version = "0.4", default-features = false, features = ["derive"], optional = true }
@@ -50,6 +51,7 @@ digest = ["dep:digest", "spki/digest"]
 hazmat = []
 pem = ["der/pem", "spki/pem"]
 sct = ["dep:tls_codec"]
+signature-digest = ["dep:pkcs1"]
 fingerprint = ["spki/fingerprint"]
 base64 = ["spki/base64"]
 
